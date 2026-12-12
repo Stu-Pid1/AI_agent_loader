@@ -89,7 +89,7 @@ def gpus():
 
 
 def gpu_settings():
-    s = {"spread": False, "ratio": "auto"}
+    s = {"spread": False, "ratio": "auto", "only": None}
     try:
         with open(f"{DROPIN}/gpu.conf") as f:
             for line in f:
@@ -98,6 +98,9 @@ def gpu_settings():
                 m = re.search(r"LLAMA_ARG_TENSOR_SPLIT=([0-9,]+)", line)
                 if m:
                     s["ratio"] = m.group(1)
+                m = re.match(r"# only=(\d+)", line)
+                if m:
+                    s["only"] = int(m.group(1))
     except FileNotFoundError:
         pass
     return s
@@ -128,7 +131,8 @@ def service(action, args=()):
         return 400, "bad action"
     args = [str(a) for a in args]
     if action == "gpu":
-        if not (len(args) == 2 and re.fullmatch(r"[01]", args[0]) and re.fullmatch(r"auto|\d{1,3},\d{1,3}", args[1])):
+        if not (len(args) in (2, 3) and re.fullmatch(r"[01]", args[0]) and re.fullmatch(r"auto|\d{1,3},\d{1,3}", args[1])
+                and (len(args) == 2 or re.fullmatch(r"all|\d", args[2]))):
             return 400, "bad gpu args"
     elif args:
         return 400, "unexpected args"

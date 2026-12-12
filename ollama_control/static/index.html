@@ -68,11 +68,14 @@
   <section>
     <h2>GPUs</h2>
     <div id="gpuList"></div>
-    <div class="row" style="margin-top:10px"><label><input type="checkbox" id="spread"> Spread every model across both GPUs</label></div>
+    <div class="row" style="margin-top:10px"><span class="dim">Ollama uses:</span><span class="seg" id="gpuUse"></span></div>
+    <div id="splitOpts">
+    <div class="row"><label><input type="checkbox" id="spread"> Spread every model across both GPUs</label></div>
     <div class="row"><label><input type="checkbox" id="ratioAuto"> Split automatically (by free memory)</label></div>
     <div class="row" id="ratioRow"><span class="dim" id="ratioA"></span><input type="range" id="ratio" min="5" max="95" step="5" style="flex:1"><span class="dim" id="ratioB"></span></div>
+    </div>
     <div class="row"><button onclick="applyGpu()">Apply (restarts Ollama)</button><span class="dim" id="gpuNote"></span></div>
-    <div class="dim">Split settings apply when a model spans both GPUs. To pin one model/chat to one GPU, use the GPU picker in the chat instead (no restart).</div>
+    <div class="dim">"Only" hides the other card from Ollama: models are never split, and one too big for the card runs partly from normal RAM (slower). Split settings apply when a model spans both GPUs. To pin a single chat to one GPU without a restart, use the GPU picker next to Send.</div>
   </section>
 
   <section>
@@ -193,21 +196,31 @@ function renderGpus(){
   $("gpuList").innerHTML = g.map(x=>`<div class="row" style="margin-bottom:4px"><span style="width:150px">${x.index}: ${x.name}</span>
      <div class="bar" style="flex:1"><div style="width:${100*x.used/x.total}%"></div></div>
      <span class="dim" style="width:120px;text-align:right">${(x.used/1024).toFixed(1)}/${(x.total/1024).toFixed(0)} GB · ${x.util}%</span></div>`).join("") || "<span class='dim'>nvidia-smi not available</span>";
-  const sel = $("chatGpu");
-  if (sel.options.length !== g.length+1) { const cur = sel.value || localStorage.chatGpu || "auto";
-    sel.innerHTML = `<option value="auto">GPU: auto</option>` + g.map(x=>`<option value="${x.index}">${x.name} only</option>`).join(""); sel.value = cur; }
+  const sel = $("chatGpu"), only = S.gpu.only, key = only==null ? "all" : "only"+only;
+  if (sel.dataset.key !== key) { const cur = sel.value || localStorage.chatGpu || "auto"; sel.dataset.key = key;
+    // with one GPU for the whole service, per-chat choice makes no sense (the other card is hidden)
+    sel.innerHTML = only!=null ? `<option value="auto">GPU: ${g.find(x=>x.index===only)?.name||"GPU "+only} (service)</option>`
+      : `<option value="auto">GPU: auto</option>` + g.map(x=>`<option value="${x.index}">${x.name} only</option>`).join("");
+    sel.value = cur; if (sel.selectedIndex < 0) sel.value = "auto"; }
   if (!gpuInit && g.length) {   // load saved service settings into the controls once
-    gpuInit = true; $("spread").checked = S.gpu.spread; $("ratioAuto").checked = S.gpu.ratio==="auto";
+    gpuInit = true; gpuUse = only==null ? "all" : String(only);
+    $("gpuUse").innerHTML = `<button data-v="all">Both GPUs</button>` + g.map(x=>`<button data-v="${x.index}">${x.name} only</button>`).join("");
+    $("gpuUse").querySelectorAll("button").forEach(b => b.onclick = () => { gpuUse = b.dataset.v; paintGpuUse(); });
+    paintGpuUse();
+    $("spread").checked = S.gpu.spread; $("ratioAuto").checked = S.gpu.ratio==="auto";
     $("ratio").value = S.gpu.ratio==="auto" ? Math.round(100*g[0].total/(g[0].total+(g[1]?.total||0))/5)*5 : (()=>{const [a,b]=S.gpu.ratio.split(",").map(Number); return Math.round(100*a/(a+b));})();
     ratioLabels();
   }
-  $("gpuNote").textContent = "now: " + (S.gpu.spread ? "spread" : "pack") + ", " + (S.gpu.ratio==="auto" ? "auto split" : "split "+S.gpu.ratio);
+  $("gpuNote").textContent = "now: " + (only!=null ? (g.find(x=>x.index===only)?.name||"GPU "+only)+" only" :
+      (S.gpu.spread ? "spread" : "pack") + ", " + (S.gpu.ratio==="auto" ? "auto split" : "split "+S.gpu.ratio));
 }
+let gpuUse = "all";
+function paintGpuUse(){ $("gpuUse").querySelectorAll("button").forEach(b=>b.classList.toggle("on", b.dataset.v===gpuUse)); $("splitOpts").style.display = gpuUse==="all" ? "" : "none"; }
 function ratioLabels(){ const g=S.gpus||[], v=+$("ratio").value; $("ratioA").textContent=`${g[0]?.name||"GPU0"} ${v}%`; $("ratioB").textContent=`${100-v}% ${g[1]?.name||"GPU1"}`; $("ratioRow").style.opacity = $("ratioAuto").checked ? .4 : 1; $("ratio").disabled=$("ratioAuto").checked; }
 $("ratio").oninput = ratioLabels; $("ratioAuto").onchange = ratioLabels;
 $("chatGpu").onchange = e => localStorage.chatGpu = e.target.value;
 async function applyGpu(){
-  const v=+$("ratio").value, args=[$("spread").checked?"1":"0", $("ratioAuto").checked?"auto":`${v},${100-v}`];
+  const v=+$("ratio").value, args=[$("spread").checked?"1":"0", $("ratioAuto").checked?"auto":`${v},${100-v}`, gpuUse];
   toast("Applying GPU settings, Ollama restarts (loaded models unload)…");
   const r = await post("api/service",{action:"gpu", args}); const j = await r.json();
   toast(r.ok ? "GPU settings applied" : "Failed:\n"+j.output, r.ok?2500:8000);

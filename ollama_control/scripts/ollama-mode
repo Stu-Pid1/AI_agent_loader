@@ -20,20 +20,32 @@ case "${1:-}" in
     systemctl "$1" --no-block "$SVC" ;;
   enable|disable)
     systemctl "$1" "$SVC" ;;
-  gpu)       # gpu <spread 0|1> <ratio auto|A,B>   e.g. gpu 1 60,40  (A = GPU 0 = RTX 5090, B = GPU 1 = RTX 3090)
-    SPREAD="${2:-}"; RATIO="${3:-}"
+  gpu)       # gpu <spread 0|1> <ratio auto|A,B> [all|N]   e.g. gpu 1 60,40   or   gpu 0 auto 1
+    # A,B = share for GPU 0 and GPU 1 (nvidia-smi order). N = use only GPU N, never split.
+    SPREAD="${2:-}"; RATIO="${3:-}"; DEV="${4:-all}"
     [[ "$SPREAD" =~ ^[01]$ ]] || { echo "spread must be 0 or 1" >&2; exit 2; }
     [[ "$RATIO" == auto || "$RATIO" =~ ^[0-9]{1,3},[0-9]{1,3}$ ]] || { echo "ratio must be auto or A,B" >&2; exit 2; }
+    [[ "$DEV" == all || "$DEV" =~ ^[0-9]$ ]] || { echo "device must be all or a GPU index" >&2; exit 2; }
+    UUID=""
+    if [ "$DEV" != all ]; then   # UUID, so CUDA's own device order can't pick the wrong card
+      UUID="$(nvidia-smi --query-gpu=index,uuid --format=csv,noheader | awk -F', ' -v i="$DEV" '$1==i {print $2}')"
+      [[ "$UUID" =~ ^GPU-[0-9a-fA-F-]+$ ]] || { echo "no GPU with index $DEV" >&2; exit 2; }
+    fi
     {
-      echo "# Written by ollama-mode (Ollama Control GUI). Multi-GPU placement."
+      echo "# Written by ollama-mode (Ollama Control GUI). GPU placement."
       echo "[Service]"
-      [ "$SPREAD" = 1 ] && echo 'Environment="OLLAMA_SCHED_SPREAD=1"'
-      [ "$RATIO" != auto ] && echo "Environment=\"LLAMA_ARG_TENSOR_SPLIT=$RATIO\""
+      if [ -n "$UUID" ]; then
+        echo "# only=$DEV"
+        echo "Environment=\"CUDA_VISIBLE_DEVICES=$UUID\""
+      else
+        [ "$SPREAD" = 1 ] && echo 'Environment="OLLAMA_SCHED_SPREAD=1"'
+        [ "$RATIO" != auto ] && echo "Environment=\"LLAMA_ARG_TENSOR_SPLIT=$RATIO\""
+      fi
     } > "$D/gpu.conf"
     chmod 644 "$D/gpu.conf"
     systemctl daemon-reload
     systemctl restart --no-block "$SVC" ;;
   *)
-    echo "usage: ollama-mode sandbox|local|start|stop|restart|enable|disable|gpu <0|1> <auto|A,B>" >&2
+    echo "usage: ollama-mode sandbox|local|start|stop|restart|enable|disable|gpu <0|1> <auto|A,B> [all|N]" >&2
     exit 2 ;;
 esac

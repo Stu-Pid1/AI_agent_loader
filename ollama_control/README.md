@@ -62,6 +62,9 @@ Undo: `sudo rm /usr/local/sbin/ollama-mode /etc/sudoers.d/ollama-mode`
 ## GPU placement
 - Per chat / per agent (no restart): GPU auto / one specific card. Uses Ollama's `main_gpu`
   option; the model reloads on that card (spills to CPU if it doesn't fit).
+- Service-wide, one GPU only (restarts Ollama): "RTX 5090 only" / "RTX 3090 only" hides the other card
+  (`CUDA_VISIBLE_DEVICES=<GPU UUID>`), so models are never split; one too big for the card runs partly
+  from normal RAM. Per-chat GPU pickers then only offer that card.
 - Service-wide (restarts Ollama): spread every model across all GPUs (`OLLAMA_SCHED_SPREAD`) and a
   split ratio between GPU 0 and GPU 1 (`LLAMA_ARG_TENSOR_SPLIT`, read by Ollama's llama.cpp engine;
   checked with Ollama 0.40.17), written to `/etc/systemd/system/ollama.service.d/gpu.conf`.

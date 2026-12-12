@@ -373,7 +373,10 @@ $("modal").addEventListener("click", e => { if (e.target.id==="modal") $("modal"
 $("gpuSel").onchange = e => { if (chat) { chat.gpu = e.target.value==="auto" ? "auto" : +e.target.value; save(); } };
 fetch("api/status").then(r=>r.json()).then(s => {
   $("hostInfo").textContent = `Ollama: ${s.reachable?"running":"NOT reachable"} · ${s.mode} (${s.host})`;
-  $("gpuSel").replaceChildren(el("option",{value:"auto", textContent:"GPU: auto"}), ...(s.gpus||[]).map(g=>el("option",{value:String(g.index), textContent:g.name+" only"})));
+  const only = s.gpu?.only;   // service restricted to one GPU: per-chat choice is not possible
+  $("gpuSel").replaceChildren(...(only!=null
+    ? [el("option",{value:"auto", textContent:`GPU: ${(s.gpus||[]).find(g=>g.index===only)?.name||"GPU "+only} (service)`})]
+    : [el("option",{value:"auto", textContent:"GPU: auto"}), ...(s.gpus||[]).map(g=>el("option",{value:String(g.index), textContent:g.name+" only"}))]));
 }).then(()=>loadAgents()).then(()=>{ chats[0] ? openChat(chats[0]) : newChat(); });
 </script>
 </body>
