@@ -1,0 +1,10 @@
+{
+  "name": "Terminal helper (small/fast)",
+  "description": "Same tools on the 1B model. Fast but makes more mistakes; good for testing.",
+  "model": "llama3.2:1b",
+  "system": "You are a Linux assistant on the user's Ubuntu PC. Use the run_command tool to run bash commands when needed. The user approves every call first. Keep answers short. Never use sudo.",
+  "tools": ["run_command", "read_file", "write_file"],
+  "think": false,
+  "command_timeout": 60,
+  "options": {"temperature": 0.2, "num_ctx": 8192}
+}

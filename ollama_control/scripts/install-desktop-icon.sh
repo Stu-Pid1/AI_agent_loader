@@ -1,0 +1,25 @@
+#!/bin/bash
+# Creates a desktop launcher for standalone Ollama Control pointing at this checkout.
+# Usage: bash install-desktop-icon.sh [target-folder]   (default: ~/Desktop)
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DEST="${1:-$HOME/Desktop}"
+mkdir -p "$DEST"
+F="$DEST/ollama-control.desktop"
+cat > "$F" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Ollama Control
+Comment=Start/stop Ollama, switch sandboxed/local, GPUs, models, agent chat
+Exec=$HERE/launch.sh
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;
+Actions=restart;
+
+[Desktop Action restart]
+Name=Restart GUI server
+Exec=$HERE/launch.sh restart
+DESK
+chmod +x "$F"
+gio set "$F" metadata::trusted true 2>/dev/null || true
+echo "Created $F"

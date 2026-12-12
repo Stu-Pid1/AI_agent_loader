@@ -1,0 +1,39 @@
+#!/bin/bash
+# Root helper for the Ollama Control GUI. setup-once.sh installs a root-owned copy at
+# /usr/local/sbin/ollama-mode and lets your user run it via sudo without a password.
+# Editing THIS file changes nothing until you run setup-once.sh again (by design:
+# the copy that runs as root must not be writable by your normal user).
+set -euo pipefail
+D=/etc/systemd/system/ollama.service.d
+SVC=ollama.service
+
+case "${1:-}" in
+  sandbox)   # listen only on the AI sandbox bridge (10.77.0.1)
+    if [ -f "$D/sandbox.conf.off" ] && [ ! -f "$D/sandbox.conf" ]; then mv "$D/sandbox.conf.off" "$D/sandbox.conf"; fi
+    systemctl daemon-reload
+    systemctl restart --no-block "$SVC" ;;
+  local)     # listen only on this PC (127.0.0.1), sandbox VM loses access
+    if [ -f "$D/sandbox.conf" ]; then mv "$D/sandbox.conf" "$D/sandbox.conf.off"; fi
+    systemctl daemon-reload
+    systemctl restart --no-block "$SVC" ;;
+  start|stop|restart)
+    systemctl "$1" --no-block "$SVC" ;;
+  enable|disable)
+    systemctl "$1" "$SVC" ;;
+  gpu)       # gpu <spread 0|1> <ratio auto|A,B>   e.g. gpu 1 60,40  (A = GPU 0 = RTX 5090, B = GPU 1 = RTX 3090)
+    SPREAD="${2:-}"; RATIO="${3:-}"
+    [[ "$SPREAD" =~ ^[01]$ ]] || { echo "spread must be 0 or 1" >&2; exit 2; }
+    [[ "$RATIO" == auto || "$RATIO" =~ ^[0-9]{1,3},[0-9]{1,3}$ ]] || { echo "ratio must be auto or A,B" >&2; exit 2; }
+    {
+      echo "# Written by ollama-mode (Ollama Control GUI). Multi-GPU placement."
+      echo "[Service]"
+      [ "$SPREAD" = 1 ] && echo 'Environment="OLLAMA_SCHED_SPREAD=1"'
+      [ "$RATIO" != auto ] && echo "Environment=\"LLAMA_ARG_TENSOR_SPLIT=$RATIO\""
+    } > "$D/gpu.conf"
+    chmod 644 "$D/gpu.conf"
+    systemctl daemon-reload
+    systemctl restart --no-block "$SVC" ;;
+  *)
+    echo "usage: ollama-mode sandbox|local|start|stop|restart|enable|disable|gpu <0|1> <auto|A,B>" >&2
+    exit 2 ;;
+esac

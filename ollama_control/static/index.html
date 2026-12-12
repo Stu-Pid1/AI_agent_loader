@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ollama Control</title>
+<style>
+  :root { --bg:#16181d; --panel:#1f232a; --line:#2e333d; --text:#e6e8eb; --dim:#9aa1ad;
+          --accent:#5b9cff; --green:#3fb37f; --amber:#e0a43a; --red:#e05a5a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:14px; padding:12px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  h1 { font-size:17px; margin:0 12px 0 0; }
+  h2 { font-size:14px; margin:0 0 10px; color:var(--dim); text-transform:uppercase; letter-spacing:.05em; }
+  main { display:grid; grid-template-columns: 420px 1fr; gap:16px; padding:16px 20px; }
+  @media (max-width: 950px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:16px; }
+  button { background:#2a3040; color:var(--text); border:1px solid #3a4152; border-radius:6px; padding:6px 11px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger:hover { border-color:var(--red); color:var(--red); }
+  button:disabled { opacity:.5; cursor:default; }
+  input, select, textarea { background:#14171c; color:var(--text); border:1px solid #3a4152; border-radius:6px; padding:6px 8px; font:inherit; }
+  .pill { padding:3px 10px; border-radius:999px; font-weight:600; font-size:12px; }
+  .ok { background:#1d3b2e; color:var(--green); } .warn { background:#3d3220; color:var(--amber); } .bad { background:#3d2222; color:var(--red); }
+  .seg { display:inline-flex; border:1px solid #3a4152; border-radius:7px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; } .seg button.on { background:var(--accent); color:#fff; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  .dim { color:var(--dim); } code { background:#14171c; padding:2px 6px; border-radius:4px; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:6px 4px; border-top:1px solid var(--line); vertical-align:middle; }
+  td.num { text-align:right; color:var(--dim); white-space:nowrap; }
+  .bar { height:8px; background:#14171c; border-radius:4px; overflow:hidden; }
+  .bar > div { height:100%; background:var(--accent); width:0; }
+  #chat { height:calc(100vh - 260px); min-height:300px; overflow:auto; display:flex; flex-direction:column; gap:10px; padding-right:4px; }
+  .msg { padding:9px 12px; border-radius:8px; white-space:pre-wrap; max-width:92%; }
+  .user { background:#26324a; align-self:flex-end; } .assistant { background:#232830; border:1px solid var(--line); }
+  #prompt { width:100%; min-height:70px; resize:vertical; }
+  pre#logs { max-height:260px; overflow:auto; font-size:11.5px; white-space:pre-wrap; margin:0; }
+  #toast { position:fixed; bottom:16px; right:16px; background:#2a3040; border:1px solid var(--line); padding:10px 14px; border-radius:8px; display:none; max-width:420px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ollama Control</h1>
+  <a href="agent" style="color:var(--accent)">Agent chat →</a>
+  <span id="svc" class="pill warn">…</span>
+  <span class="seg" title="Where Ollama listens">
+    <button id="m-sandbox" onclick="svc('sandbox')">Sandboxed (VM only)</button>
+    <button id="m-local" onclick="svc('local')">Local (this PC)</button>
+  </span>
+  <button onclick="svc('start')">Start</button>
+  <button onclick="svc('stop')">Stop</button>
+  <button onclick="svc('restart')">Restart</button>
+  <label class="dim"><input type="checkbox" id="boot" onchange="svc(this.checked?'enable':'disable')"> start at boot</label>
+  <span class="dim" id="ver"></span>
+  <span style="flex:1"></span>
+  <button id="reloadBtn" title="Restart this GUI's Python server (after editing ollama_control/*.py)" onclick="reloadGui()">↻ GUI</button>
+</header>
+
+<main>
+<div>
+  <section>
+    <h2>Terminal</h2>
+    <div class="row"><code id="export"></code><button onclick="copyExport()">Copy</button></div>
+    <div class="dim" id="helperNote"></div>
+  </section>
+
+  <section>
+    <h2>GPUs</h2>
+    <div id="gpuList"></div>
+    <div class="row" style="margin-top:10px"><label><input type="checkbox" id="spread"> Spread every model across both GPUs</label></div>
+    <div class="row"><label><input type="checkbox" id="ratioAuto"> Split automatically (by free memory)</label></div>
+    <div class="row" id="ratioRow"><span class="dim" id="ratioA"></span><input type="range" id="ratio" min="5" max="95" step="5" style="flex:1"><span class="dim" id="ratioB"></span></div>
+    <div class="row"><button onclick="applyGpu()">Apply (restarts Ollama)</button><span class="dim" id="gpuNote"></span></div>
+    <div class="dim">Split settings apply when a model spans both GPUs. To pin one model/chat to one GPU, use the GPU picker in the chat instead (no restart).</div>
+  </section>
+
+  <section>
+    <h2>Models</h2>
+    <table id="models"></table>
+  </section>
+
+  <section>
+    <h2>Download a model</h2>
+    <div class="row">
+      <input id="pullName" placeholder="e.g. llama3.2:3b" style="flex:1" list="suggest">
+      <datalist id="suggest">
+        <option value="llama3.2:1b"><option value="llama3.2:3b"><option value="gemma3:4b">
+        <option value="qwen3:8b"><option value="qwen2.5-coder:7b"><option value="mistral:7b">
+      </datalist>
+      <button class="primary" id="pullBtn" onclick="pull()">Pull</button>
+    </div>
+    <div class="dim" id="pullStatus"></div>
+    <div class="bar"><div id="pullBar"></div></div>
+    <div class="dim" style="margin-top:6px">Browse names at ollama.com/library</div>
+  </section>
+
+  <section>
+    <h2>Service log <button onclick="loadLogs()" style="float:right">Refresh</button></h2>
+    <pre id="logs" class="dim">click Refresh</pre>
+  </section>
+</div>
+
+<div>
+  <section>
+    <div class="row">
+      <h2 style="margin:0">Chat</h2>
+      <select id="chatModel"></select>
+      <select id="chatGpu" title="Which GPU to load the model on"></select>
+      <button onclick="newChat()">New chat</button>
+      <span class="dim" id="chatStats"></span>
+    </div>
+    <div id="chat"></div>
+    <div style="margin-top:10px">
+      <textarea id="prompt" placeholder="Ask something… (Enter sends, Shift+Enter = new line)"></textarea>
+      <div class="row" style="margin-top:6px">
+        <button class="primary" id="sendBtn" onclick="send()">Send</button>
+        <button id="stopBtn" onclick="stopGen()" disabled>Stop</button>
+      </div>
+    </div>
+  </section>
+</div>
+</main>
+<div id="toast"></div>
+
+<script>
+const H = {"Content-Type":"application/json","X-Ollama-GUI":"1"};
+const $ = id => document.getElementById(id);
+let S = {}, msgs = [], abort = null;
+
+function toast(t, ms=4000){ const e=$("toast"); e.textContent=t; e.style.display="block"; clearTimeout(e._t); e._t=setTimeout(()=>e.style.display="none", ms); }
+async function post(url, body){ const r = await fetch(url,{method:"POST",headers:H,body:JSON.stringify(body||{})}); return r; }
+const gb = n => (n/1e9).toFixed(1)+" GB";
+
+async function refresh(){
+  try { S = await (await fetch("api/status")).json(); } catch { $("svc").textContent="GUI server down"; $("svc").className="pill bad"; return; }
+  const p = $("svc");
+  if (S.reachable) { p.textContent = "running"; p.className="pill ok"; }
+  else if (S.active==="active" || S.active==="activating") { p.textContent = "starting…"; p.className="pill warn"; }
+  else { p.textContent = S.active || "stopped"; p.className="pill bad"; }
+  $("m-sandbox").classList.toggle("on", S.mode==="sandbox");
+  $("m-local").classList.toggle("on", S.mode==="local");
+  $("boot").checked = S.enabled==="enabled";
+  $("ver").textContent = (S.version ? "v"+S.version+" · " : "") + S.host;
+  $("export").textContent = "export OLLAMA_HOST="+S.host;
+  $("helperNote").innerHTML = S.helper ? "One-click switching is set up." :
+    "Switching asks for your password each time. Run <code>sudo bash ollama_control/scripts/setup-once.sh</code> once to make it one-click.";
+  $("reloadBtn").style.display = S.standalone ? "" : "none";
+  renderGpus();
+  if (S.reachable) loadModels(); else { $("models").innerHTML = "<tr><td class='dim'>Ollama not reachable</td></tr>"; }
+}
+
+async function loadModels(){
+  const [tags, ps] = await Promise.all([fetch("api/models").then(r=>r.json()), fetch("api/ps").then(r=>r.json())]);
+  const loaded = new Set((ps.models||[]).map(m=>m.name));
+  const list = (tags.models||[]).sort((a,b)=>a.size-b.size);
+  $("models").innerHTML = list.map(m => `<tr>
+     <td>${m.name}${loaded.has(m.name)?' <span class="pill ok">loaded</span>':''}</td>
+     <td class="num">${gb(m.size)}</td>
+     <td class="num"><button onclick="useModel('${m.name}')">Chat</button>
+       ${loaded.has(m.name)?`<button onclick="unload('${m.name}')">Unload</button>`:''}
+       <button class="danger" onclick="del('${m.name}')">Delete</button></td></tr>`).join("") || "<tr><td class='dim'>No models yet</td></tr>";
+  const sel = $("chatModel"), cur = sel.value || localStorage.chatModel;
+  sel.innerHTML = list.map(m=>`<option>${m.name}</option>`).join("");
+  if (cur && list.some(m=>m.name===cur)) sel.value = cur;
+}
+
+async function svc(action){
+  if ((action==="sandbox" && S.mode==="sandbox") || (action==="local" && S.mode==="local")) return;
+  toast(action+"…");
+  const r = await post("api/service",{action}); const j = await r.json();
+  toast(r.ok ? action+": done" : action+" failed:\n"+j.output, r.ok?2500:8000);
+  if (["sandbox","local","start","restart"].includes(action)) for (let i=0;i<20;i++){ await new Promise(r=>setTimeout(r,1000)); await refresh(); if (S.reachable) break; }
+  refresh();
+}
+
+let gpuInit = false;
+function gpuOpt(v){ return v==="auto" ? {} : {main_gpu:+v}; }
+function renderGpus(){
+  const g = S.gpus||[];
+  $("gpuList").innerHTML = g.map(x=>`<div class="row" style="margin-bottom:4px"><span style="width:150px">${x.index}: ${x.name}</span>
+     <div class="bar" style="flex:1"><div style="width:${100*x.used/x.total}%"></div></div>
+     <span class="dim" style="width:120px;text-align:right">${(x.used/1024).toFixed(1)}/${(x.total/1024).toFixed(0)} GB · ${x.util}%</span></div>`).join("") || "<span class='dim'>nvidia-smi not available</span>";
+  const sel = $("chatGpu");
+  if (sel.options.length !== g.length+1) { const cur = sel.value || localStorage.chatGpu || "auto";
+    sel.innerHTML = `<option value="auto">GPU: auto</option>` + g.map(x=>`<option value="${x.index}">${x.name} only</option>`).join(""); sel.value = cur; }
+  if (!gpuInit && g.length) {   // load saved service settings into the controls once
+    gpuInit = true; $("spread").checked = S.gpu.spread; $("ratioAuto").checked = S.gpu.ratio==="auto";
+    $("ratio").value = S.gpu.ratio==="auto" ? Math.round(100*g[0].total/(g[0].total+(g[1]?.total||0))/5)*5 : (()=>{const [a,b]=S.gpu.ratio.split(",").map(Number); return Math.round(100*a/(a+b));})();
+    ratioLabels();
+  }
+  $("gpuNote").textContent = "now: " + (S.gpu.spread ? "spread" : "pack") + ", " + (S.gpu.ratio==="auto" ? "auto split" : "split "+S.gpu.ratio);
+}
+function ratioLabels(){ const g=S.gpus||[], v=+$("ratio").value; $("ratioA").textContent=`${g[0]?.name||"GPU0"} ${v}%`; $("ratioB").textContent=`${100-v}% ${g[1]?.name||"GPU1"}`; $("ratioRow").style.opacity = $("ratioAuto").checked ? .4 : 1; $("ratio").disabled=$("ratioAuto").checked; }
+$("ratio").oninput = ratioLabels; $("ratioAuto").onchange = ratioLabels;
+$("chatGpu").onchange = e => localStorage.chatGpu = e.target.value;
+async function applyGpu(){
+  const v=+$("ratio").value, args=[$("spread").checked?"1":"0", $("ratioAuto").checked?"auto":`${v},${100-v}`];
+  toast("Applying GPU settings, Ollama restarts (loaded models unload)…");
+  const r = await post("api/service",{action:"gpu", args}); const j = await r.json();
+  toast(r.ok ? "GPU settings applied" : "Failed:\n"+j.output, r.ok?2500:8000);
+  for (let i=0;i<20;i++){ await new Promise(r=>setTimeout(r,1000)); await refresh(); if (S.reachable) break; }
+}
+
+function useModel(n){ $("chatModel").value=n; localStorage.chatModel=n; $("prompt").focus(); }
+async function unload(n){ await post("api/unload",{model:n}); toast("Unloaded "+n); loadModels(); }
+async function del(n){ if(!confirm("Delete "+n+" from disk? (re-downloadable later)")) return; const r=await post("api/delete",{model:n}); toast(r.ok?"Deleted "+n:"Delete failed"); loadModels(); }
+
+async function readNdjson(resp, onObj){
+  const rd = resp.body.getReader(), dec = new TextDecoder(); let buf="";
+  for(;;){ const {value,done}=await rd.read(); if(done) break; buf+=dec.decode(value,{stream:true});
+    let i; while((i=buf.indexOf("\n"))>=0){ const l=buf.slice(0,i).trim(); buf=buf.slice(i+1); if(l) onObj(JSON.parse(l)); } }
+  if (buf.trim()) onObj(JSON.parse(buf));
+}
+
+async function pull(){
+  const name = $("pullName").value.trim(); if(!name) return;
+  $("pullBtn").disabled = true; $("pullStatus").textContent = "starting…";
+  try {
+    const r = await post("api/pull",{model:name});
+    if(!r.ok){ $("pullStatus").textContent = "Failed: "+(await r.json()).error; return; }
+    await readNdjson(r, o => {
+      if (o.error) { $("pullStatus").textContent = "Error: "+o.error; return; }
+      let t = o.status; if (o.total) { const pc = 100*(o.completed||0)/o.total; $("pullBar").style.width = pc+"%"; t += ` ${gb(o.completed||0)} / ${gb(o.total)}`; }
+      $("pullStatus").textContent = t;
+    });
+    loadModels();
+  } finally { $("pullBtn").disabled = false; }
+}
+
+function addMsg(role, text){ const d=document.createElement("div"); d.className="msg "+role; d.textContent=text; $("chat").appendChild(d); $("chat").scrollTop=1e9; return d; }
+function newChat(){ msgs=[]; $("chat").innerHTML=""; $("chatStats").textContent=""; }
+
+async function send(){
+  const text = $("prompt").value.trim(), model = $("chatModel").value;
+  if (!text || !model || abort) return;
+  localStorage.chatModel = model;
+  $("prompt").value=""; msgs.push({role:"user",content:text}); addMsg("user",text);
+  const box = addMsg("assistant","…"); let out="";
+  abort = new AbortController(); $("sendBtn").disabled=true; $("stopBtn").disabled=false;
+  try {
+    const r = await fetch("api/chat",{method:"POST",headers:H,body:JSON.stringify({model,messages:msgs,options:gpuOpt($("chatGpu").value)}),signal:abort.signal});
+    if(!r.ok){ box.textContent = "Error: "+(await r.json()).error; msgs.pop(); return; }
+    await readNdjson(r, o => {
+      if (o.error) { box.textContent = "Error: "+o.error; return; }
+      if (o.message?.content) { out += o.message.content; box.textContent = out; $("chat").scrollTop=1e9; }
+      if (o.done && o.eval_count) $("chatStats").textContent = `${o.eval_count} tokens · ${(o.eval_count/(o.eval_duration/1e9)).toFixed(1)} tok/s`;
+    });
+  } catch(e) { if (e.name!=="AbortError") box.textContent = "Error: "+e; }
+  finally { if(out) msgs.push({role:"assistant",content:out}); abort=null; $("sendBtn").disabled=false; $("stopBtn").disabled=true; loadModels(); }
+}
+function stopGen(){ abort?.abort(); }
+$("prompt").addEventListener("keydown", e => { if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); send(); } });
+
+async function loadLogs(){ const j = await (await fetch("api/logs")).json(); $("logs").textContent = j.text; $("logs").scrollTop=1e9; }
+function copyExport(){ navigator.clipboard.writeText($("export").textContent); toast("Copied"); }
+async function reloadGui(){ try{ await post("api/reload"); }catch{} setTimeout(()=>location.reload(), 1200); }
+
+refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+"""Shared logic for Ollama Control: talks to the Ollama service, reads GPU state,
+manages agent profiles and calls the root helper. Used by both the FastAPI router
+(mounted in the main app at /ollama) and the stdlib standalone server.
+
+Linux + systemd only (ollama.service); on other systems the status calls just
+report the service as unknown.
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import urllib.error
+import urllib.request
+
+from . import agent_tools
+
+PKG = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(PKG, "static")
+AGENTS = os.path.join(PKG, "agents")
+LOCAL_HELPER = os.path.join(PKG, "scripts", "ollama-mode")
+
+DROPIN = "/etc/systemd/system/ollama.service.d"
+HELPER = "/usr/local/sbin/ollama-mode"     # installed by scripts/setup-once.sh
+HOSTS = {"sandbox": "10.77.0.1:11434", "local": "127.0.0.1:11434"}
+SERVICE_ACTIONS = ("sandbox", "local", "start", "stop", "restart", "enable", "disable", "gpu")
+
+
+class Upstream(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code, self.msg = code, msg
+
+
+def run(cmd, timeout=15):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+# ---------- Ollama ----------
+def mode():
+    return "sandbox" if os.path.exists(f"{DROPIN}/sandbox.conf") else "local"
+
+
+def base():
+    return "http://" + HOSTS[mode()]
+
+
+def ollama(path, body=None, timeout=10, method=None):
+    """Open a request to the Ollama API; raises Upstream on failure."""
+    req = urllib.request.Request(
+        base() + path, method=method or ("POST" if body is not None else "GET"),
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Content-Type": "application/json"})
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        raise Upstream(e.code, e.read().decode(errors="replace"))
+    except Exception as e:
+        raise Upstream(502, str(e))
+
+
+def ollama_json(path, body=None, timeout=30, method=None):
+    with ollama(path, body, timeout, method) as r:
+        raw = r.read()
+    return json.loads(raw) if raw.strip() else {}
+
+
+def chat_payload(b):
+    req = {"model": b["model"], "messages": b["messages"], "stream": True}
+    for k in ("tools", "options", "think", "keep_alive"):
+        if b.get(k) not in (None, [], {}):
+            req[k] = b[k]
+    return req
+
+
+# ---------- status ----------
+def gpus():
+    code, out = run(["nvidia-smi", "--query-gpu=index,name,memory.used,memory.total,utilization.gpu",
+                     "--format=csv,noheader,nounits"])
+    if code:
+        return []
+    rows = [line.split(", ") for line in out.splitlines() if line.strip()]
+    return [{"index": int(r[0]), "name": r[1].replace("NVIDIA GeForce ", ""), "used": int(r[2]),
+             "total": int(r[3]), "util": int(r[4])} for r in rows]
+
+
+def gpu_settings():
+    s = {"spread": False, "ratio": "auto"}
+    try:
+        with open(f"{DROPIN}/gpu.conf") as f:
+            for line in f:
+                if "OLLAMA_SCHED_SPREAD=1" in line:
+                    s["spread"] = True
+                m = re.search(r"LLAMA_ARG_TENSOR_SPLIT=([0-9,]+)", line)
+                if m:
+                    s["ratio"] = m.group(1)
+    except FileNotFoundError:
+        pass
+    return s
+
+
+def status(standalone):
+    m = mode()
+    s = {"mode": m, "host": HOSTS[m], "helper": os.path.exists(HELPER), "gpus": gpus(),
+         "gpu": gpu_settings(), "standalone": standalone}
+    s["active"] = run(["systemctl", "is-active", "ollama"])[1]
+    s["enabled"] = run(["systemctl", "is-enabled", "ollama"])[1]
+    try:
+        s["version"] = ollama_json("/api/version", timeout=2).get("version")
+        s["reachable"] = True
+    except Upstream:
+        s["version"], s["reachable"] = None, False
+    return s
+
+
+def logs():
+    return run(["journalctl", "-u", "ollama", "-n", "150", "--no-pager", "-o", "short-iso"])[1]
+
+
+# ---------- service control (root helper) ----------
+def service(action, args=()):
+    """Returns (http_code, message)."""
+    if action not in SERVICE_ACTIONS:
+        return 400, "bad action"
+    args = [str(a) for a in args]
+    if action == "gpu":
+        if not (len(args) == 2 and re.fullmatch(r"[01]", args[0]) and re.fullmatch(r"auto|\d{1,3},\d{1,3}", args[1])):
+            return 400, "bad gpu args"
+    elif args:
+        return 400, "unexpected args"
+    if os.path.exists(HELPER):
+        code, out = run(["sudo", "-n", HELPER, action, *args], timeout=60)
+        if code == 0:
+            return 200, out or "ok"
+    # fallback: graphical password prompt (works when the app was started from the desktop)
+    code, out = run(["pkexec", "bash", LOCAL_HELPER, action, *args], timeout=120)
+    return (200 if code == 0 else 500), out or ("ok" if code == 0 else f"failed ({code})")
+
+
+# ---------- agent profiles ----------
+def agents():
+    out = []
+    for f in sorted(glob.glob(os.path.join(AGENTS, "*.json"))):
+        try:
+            with open(f) as fh:
+                a = json.load(fh)
+        except Exception as e:
+            a = {"name": os.path.basename(f), "error": str(e)}
+        a["id"] = os.path.basename(f)[:-5]
+        a["tool_schema"] = agent_tools.schema(a.get("tools", []))
+        out.append(a)
+    return {"agents": out, "tools": list(agent_tools.TOOLS)}
+
+
+def save_agent(a):
+    aid = re.sub(r"[^a-zA-Z0-9_-]", "-", a.pop("id", "") or a.get("name", "agent")).strip("-").lower() or "agent"
+    for k in ("tool_schema", "error"):
+        a.pop(k, None)
+    with open(os.path.join(AGENTS, aid + ".json"), "w") as f:
+        json.dump(a, f, indent=2)
+    return aid
+
+
+def page(name):
+    with open(os.path.join(STATIC, name), "rb") as f:
+        return f.read()

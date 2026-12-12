@@ -22,6 +22,7 @@ from ui.general_runner_tab import create_general_runner_tab
 from ui.settings_tab import create_settings_tab
 from ui.download_queue_tab import create_download_queue_tab
 from ui.agent_orchestrator_tab import create_agent_orchestrator_tab
+from ui.ollama_tab import create_ollama_tabs
 from ui.components import build_compatible_dropdown_choices
 
 
@@ -54,6 +55,7 @@ def build_app() -> tuple:
         dropdowns += create_object_detection_tab(model_manager, cache_manager, hub_client)
         dropdowns += create_general_runner_tab(model_manager, cache_manager, hub_client)
         dropdowns += create_agent_orchestrator_tab(model_manager, cache_manager, hub_client)
+        create_ollama_tabs()
         create_settings_tab(model_manager, cache_manager)
         create_api_info_tab(model_manager)
 

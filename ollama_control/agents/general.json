@@ -1,0 +1,9 @@
+{
+  "name": "General chat",
+  "description": "Plain assistant, no tools.",
+  "model": "llama3.2:1b",
+  "system": "You are a helpful, concise assistant.",
+  "tools": [],
+  "think": false,
+  "options": {"temperature": 0.7, "num_ctx": 8192}
+}
