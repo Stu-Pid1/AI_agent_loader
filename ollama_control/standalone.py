@@ -13,6 +13,11 @@ from urllib.parse import parse_qs, urlparse
 
 from . import agent_tools, core, voice
 
+try:  # repo-level helper (same as app.py uses)
+    from utils.server_instance import open_browser_when_ready, replace_previous
+except ImportError:
+    open_browser_when_ready = replace_previous = None
+
 PORT = int(os.environ.get("OLLAMA_GUI_PORT", "8790"))
 
 
@@ -135,17 +140,31 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/reload":  # re-exec so Python edits take effect
             self.send(200, {"ok": True})
             self.wfile.flush()
-            os.execv(sys.executable, [sys.executable, "-m", "ollama_control.standalone"])
+            os.environ["OLLAMA_GUI_RELOADING"] = "1"  # same process: don't open another browser tab
+            os.execv(sys.executable, [sys.executable, "-m", "ollama_control.standalone", "--no-browser"])
         self.send(404, {"error": "not found"})
+
+
+def _is_ollama_control(cmdline, cwd):
+    """True for an older Ollama Control server (this one, or the old ollama-gui.py copy)."""
+    joined = " ".join(cmdline)
+    return "ollama_control.standalone" in joined or os.path.basename(cmdline[1] if len(cmdline) > 1 else "") == "ollama-gui.py"
 
 
 def main():
     os.chdir(os.path.dirname(core.PKG))  # repo root, so `-m ollama_control.standalone` works on reload
+    reloading = os.environ.pop("OLLAMA_GUI_RELOADING", None)
+    if replace_previous and not reloading:
+        problem = replace_previous(PORT, _is_ollama_control, name="Ollama Control")
+        if problem:
+            sys.exit(f"Cannot start: {problem}.")
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError as e:
         sys.exit(f"Port {PORT} busy ({e}); is Ollama Control already running?")
     print(f"Ollama Control on http://127.0.0.1:{PORT}", flush=True)
+    if open_browser_when_ready and not reloading and "--no-browser" not in sys.argv and not os.environ.get("NO_BROWSER"):
+        open_browser_when_ready(f"http://127.0.0.1:{PORT}/", PORT)
     srv.serve_forever()
 
 

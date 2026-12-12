@@ -62,7 +62,7 @@ A local AI model runner with a browser-based GUI. Browse, download, and run Hugg
 python app.py
 ```
 
-Open your browser to `http://localhost:7860`.
+It opens `http://127.0.0.1:7860` in your browser by itself (add `--no-browser` to skip that). Starting it again closes the copy that is already running, so it always runs your latest code.
 
 ### Quick Start
 

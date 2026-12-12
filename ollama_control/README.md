@@ -7,7 +7,8 @@ Control panel and approval-gated agent chat for a local [Ollama](https://ollama.
 - Inside AI Agent Loader: `python app.py`, then the **Ollama** / **Ollama Agent** tabs,
   or directly http://127.0.0.1:7860/ollama/ and http://127.0.0.1:7860/ollama/agent
 - Standalone (no Gradio/torch, Python stdlib only): `python3 -m ollama_control.standalone`
-  from the repo root, then http://127.0.0.1:8790. `bash ollama_control/scripts/install-desktop-icon.sh`
+  from the repo root; opens http://127.0.0.1:8790 by itself (`--no-browser` to skip). Starting either one
+  again closes the copy already running, so it always runs your latest code. `bash ollama_control/scripts/install-desktop-icon.sh`
   makes a desktop launcher for it.
 
 **Control page** (`/ollama/`): start/stop/restart, start at boot, **Sandboxed** (listen only on the

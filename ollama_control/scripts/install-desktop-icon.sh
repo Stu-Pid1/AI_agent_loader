@@ -17,7 +17,7 @@ Categories=Development;
 Actions=restart;
 
 [Desktop Action restart]
-Name=Restart GUI server
+Name=Restart (same as opening it)
 Exec=$HERE/launch.sh restart
 DESK
 chmod +x "$F"
