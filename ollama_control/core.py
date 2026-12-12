@@ -145,6 +145,14 @@ def service(action, args=()):
     return (200 if code == 0 else 500), out or ("ok" if code == 0 else f"failed ({code})")
 
 
+def shutdown_ollama(stop_ollama=True):
+    """First half of "Shut down everything": stop the Ollama service (frees all GPU memory).
+    The caller then exits its own web server."""
+    if not stop_ollama:
+        return 200, "Ollama left running"
+    return service("stop")
+
+
 # ---------- agent profiles ----------
 def agents():
     out = []

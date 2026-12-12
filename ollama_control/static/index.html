@@ -55,6 +55,7 @@
   <span class="dim" id="ver"></span>
   <span style="flex:1"></span>
   <button id="reloadBtn" title="Restart this GUI's Python server (after editing ollama_control/*.py)" onclick="reloadGui()">↻ GUI</button>
+  <button class="danger" title="Stop Ollama (frees GPU memory) and close this web app" onclick="shutdownAll()">⏻ Shut down</button>
 </header>
 
 <main>
@@ -286,9 +287,22 @@ $("prompt").addEventListener("keydown", e => { if(e.key==="Enter" && !e.shiftKey
 
 async function loadLogs(){ const j = await (await fetch("api/logs")).json(); $("logs").textContent = j.text; $("logs").scrollTop=1e9; }
 function copyExport(){ navigator.clipboard.writeText($("export").textContent); toast("Copied"); }
+async function shutdownAll(){
+  const app = S.standalone ? "this control panel" : "AI Agent Loader (the whole app)";
+  if (!confirm(`Shut down everything?\n\n• Stop Ollama (unloads all models, frees GPU memory)\n• Close ${app}\n\nStart again from the Ollama Control launcher${S.standalone ? "" : " or python app.py"}.`)) return;
+  toast("Shutting down…", 10000);
+  let j = {};
+  try { j = await (await post("api/shutdown", {stop_ollama:true})).json(); } catch {}
+  stopTimers = true; V?.speaker?.stop();
+  document.body.innerHTML = `<div style="max-width:560px;margin:15vh auto;text-align:center;font:16px system-ui">
+    <h1 style="font-size:22px">Shut down</h1>
+    <p>${j.ollama_ok === false ? "⚠ Ollama could not be stopped: " + (j.ollama||"") : "Ollama is stopped and GPU memory is free."}<br>The web server is closed.</p>
+    <p style="color:#9aa1ad">You can close this tab. To start again, use the <b>Ollama Control</b> launcher${S.standalone ? "" : " or <code>python app.py</code>"}.</p></div>`;
+}
+let stopTimers = false;
 async function reloadGui(){ try{ await post("api/reload"); }catch{} setTimeout(()=>location.reload(), 1200); }
 
-refresh(); setInterval(refresh, 5000);
+refresh(); setInterval(() => { if (!stopTimers) refresh(); }, 5000);
 </script>
 </body>
 </html>

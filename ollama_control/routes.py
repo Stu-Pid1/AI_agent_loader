@@ -5,6 +5,10 @@ commands and write files on this PC, so every route here only answers requests
 that come from this machine (loopback) with a localhost Host header. POSTs also
 need the X-Ollama-GUI header, which other websites cannot send cross-origin.
 """
+import os
+import signal
+import threading
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -150,6 +154,13 @@ def create_router() -> APIRouter:
             return {"voices": voice.download_voice(b.get("voice", ""))}
         except Exception as e:
             raise HTTPException(400, str(e))
+
+    @r.post("/api/shutdown")
+    def shutdown(b: dict):
+        """Stop Ollama, then shut down the whole app (same as Ctrl+C in its terminal)."""
+        code, out = core.shutdown_ollama(b.get("stop_ollama", True))
+        threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+        return {"ollama": out, "ollama_ok": code == 200}
 
     @r.post("/api/reload")
     def reload():

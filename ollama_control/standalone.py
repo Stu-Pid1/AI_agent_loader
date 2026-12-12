@@ -134,6 +134,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, agent_tools.preview(b["name"], b.get("arguments") or {}))
         if p == "/api/tool/run":  # only ever called by the page after you click Run
             return self.send(200, agent_tools.run(b["name"], b.get("arguments") or {}, timeout=int(b.get("timeout") or 120)))
+        if p == "/api/shutdown":  # stop Ollama, then this server
+            code, out = core.shutdown_ollama(b.get("stop_ollama", True))
+            self.send(200, {"ollama": out, "ollama_ok": code == 200})
+            self.wfile.flush()
+            os._exit(0)
         if p == "/api/quit":
             self.send(200, {"ok": True})
             os._exit(0)
