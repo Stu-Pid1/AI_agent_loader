@@ -15,7 +15,7 @@ _NOTE = (
 
 
 def _frame(src: str) -> str:
-    return (f'<iframe src="{src}" style="width:100%;height:82vh;border:1px solid #2e333d;'
+    return (f'<iframe src="{src}" allow="microphone; autoplay" style="width:100%;height:82vh;border:1px solid #2e333d;'
             f'border-radius:8px;background:#16181d"></iframe>')
 
 

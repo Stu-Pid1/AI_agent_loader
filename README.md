@@ -11,7 +11,7 @@ A local AI model runner with a browser-based GUI. Browse, download, and run Hugg
 - **Speech** — Speech-to-text (Whisper) and text-to-speech.
 - **Object Detection** — Detect objects in images with bounding boxes.
 - **Summarization & Translation** — Summarize long texts and translate between languages.
-- **Ollama Control & Ollama Agent** (Linux) — Manage a local Ollama service (sandboxed/local mode, start/stop, GPU placement, models) and chat with Ollama agents whose shell/file tool calls each need your approval before running. See [ollama_control/README.md](ollama_control/README.md).
+- **Ollama Control & Ollama Agent** (Linux) — Manage a local Ollama service (sandboxed/local mode, start/stop, GPU placement, models) and chat with Ollama agents (by text or fully local voice) whose shell/file tool calls each need your approval before running. See [ollama_control/README.md](ollama_control/README.md).
 
 ## Requirements
 

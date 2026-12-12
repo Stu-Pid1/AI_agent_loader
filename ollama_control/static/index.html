@@ -117,16 +117,18 @@
         <button class="primary" id="sendBtn" onclick="send()">Send</button>
         <button id="stopBtn" onclick="stopGen()" disabled>Stop</button>
       </div>
+      <div class="row" id="voiceBox" style="margin-top:6px"></div>
     </div>
   </section>
 </div>
 </main>
 <div id="toast"></div>
 
+<script src="voice.js"></script>
 <script>
 const H = {"Content-Type":"application/json","X-Ollama-GUI":"1"};
 const $ = id => document.getElementById(id);
-let S = {}, msgs = [], abort = null;
+let S = {}, msgs = [], abort = null, stoppedByUser = false;
 
 function toast(t, ms=4000){ const e=$("toast"); e.textContent=t; e.style.display="block"; clearTimeout(e._t); e._t=setTimeout(()=>e.style.display="none", ms); }
 async function post(url, body){ const r = await fetch(url,{method:"POST",headers:H,body:JSON.stringify(body||{})}); return r; }
@@ -234,6 +236,7 @@ function newChat(){ msgs=[]; $("chat").innerHTML=""; $("chatStats").textContent=
 async function send(){
   const text = $("prompt").value.trim(), model = $("chatModel").value;
   if (!text || !model || abort) return;
+  stoppedByUser = false;
   localStorage.chatModel = model;
   $("prompt").value=""; msgs.push({role:"user",content:text}); addMsg("user",text);
   const box = addMsg("assistant","…"); let out="";
@@ -243,13 +246,17 @@ async function send(){
     if(!r.ok){ box.textContent = "Error: "+(await r.json()).error; msgs.pop(); return; }
     await readNdjson(r, o => {
       if (o.error) { box.textContent = "Error: "+o.error; return; }
-      if (o.message?.content) { out += o.message.content; box.textContent = out; $("chat").scrollTop=1e9; }
+      if (o.message?.content) { out += o.message.content; V.speaker.feed(o.message.content); box.textContent = out; $("chat").scrollTop=1e9; }
       if (o.done && o.eval_count) $("chatStats").textContent = `${o.eval_count} tokens · ${(o.eval_count/(o.eval_duration/1e9)).toFixed(1)} tok/s`;
     });
   } catch(e) { if (e.name!=="AbortError") box.textContent = "Error: "+e; }
   finally { if(out) msgs.push({role:"assistant",content:out}); abort=null; $("sendBtn").disabled=false; $("stopBtn").disabled=true; loadModels(); }
+  if (out && !stoppedByUser) V.afterReply(); else V.speaker.flush();
 }
-function stopGen(){ abort?.abort(); }
+function stopGen(){ stoppedByUser = true; abort?.abort(); V.speaker.stop(); V.cancel(); }
+const V = Voice.create({ onText: (t, auto) => { const p = $("prompt"); p.value = (p.value.trim() ? p.value.trim() + " " : "") + t; if (auto) send(); else p.focus(); } });
+$("voiceBox").append(V.controls());
+
 $("prompt").addEventListener("keydown", e => { if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); send(); } });
 
 async function loadLogs(){ const j = await (await fetch("api/logs")).json(); $("logs").textContent = j.text; $("logs").scrollTop=1e9; }

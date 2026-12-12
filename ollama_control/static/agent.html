@@ -73,11 +73,13 @@
       <span style="flex:1"></span>
       <button onclick="showRaw()" title="Show exactly what is sent to Ollama">{ } raw</button>
     </div>
+    <div class="row" id="voiceBox" style="margin-top:8px"></div>
   </div>
 </main>
 
 <div id="modal"><div id="modalBody"></div></div>
 
+<script src="voice.js"></script>
 <script>
 const H = {"Content-Type":"application/json","X-Ollama-GUI":"1"};
 const $ = id => document.getElementById(id);
@@ -87,6 +89,9 @@ const MAX_STEPS = 30;   // safety: max model turns per message you send
 
 let AGENTS = [], TOOLNAMES = [], agent = null, chats = JSON.parse(localStorage.agentChats || "[]"), chat = null;
 let abort = null, busy = false, pendingReject = null;
+const V = Voice.create({ onText: (t, auto) => { const p = $("prompt"); p.value = (p.value.trim() ? p.value.trim() + " " : "") + t; if (auto) send(); else p.focus(); } });
+$("voiceBox").append(V.controls());
+let stoppedByUser = false;
 
 // ---------- storage ----------
 function save(){ localStorage.agentChats = JSON.stringify(chats.slice(0,100)); renderChatList(); }
@@ -300,7 +305,7 @@ async function agentLoop(){
       const handle = o => {
         if (o.error) { content += "\n⚠ "+o.error; }
         if (o.message?.thinking) thinking += o.message.thinking;
-        if (o.message?.content) content += o.message.content;
+        if (o.message?.content) { content += o.message.content; V.speaker.feed(o.message.content); }
         if (o.message?.tool_calls) calls.push(...o.message.tool_calls);
         view.set(content || (thinking ? "" : "…"), thinking);
         if (o.done && o.eval_count) $("stats").textContent = `${agent.model} · ${o.eval_count} tokens · ${(o.eval_count/(o.eval_duration/1e9)).toFixed(1)} tok/s · context ${o.prompt_eval_count}+${o.eval_count}`;
@@ -312,10 +317,12 @@ async function agentLoop(){
       if (e.name==="AbortError") { content += (content?"\n":"")+"[stopped]"; view.set(content, thinking); }
       else { view.set("⚠ "+e); return; }
     } finally { abort = null; }
+    V.speaker.flush();
     if (!content && !thinking) view.node.remove(); else view.set(content, thinking);
     const m = {role:"assistant", content}; if (thinking) m.thinking = thinking; if (calls.length) m.tool_calls = calls;
     chat.messages.push(m); save();
     if (!calls.length || content.endsWith("[stopped]")) return;
+    V.speaker.say(calls.length > 1 ? `I need your approval for ${calls.length} actions.` : "I need your approval to continue.");
     if (!await handleToolCalls(chat.messages.length-1)) return;
   }
   addBubble("assistant", `[stopped after ${MAX_STEPS} steps — send a message to continue]`);
@@ -330,9 +337,11 @@ async function send(){
   chat.agentId = agent.id;
   $("prompt").value=""; chat.messages.push({role:"user", content:text}); addBubble("user", text); save();
   setBusy(true);
+  stoppedByUser = false;
   try { await agentLoop(); } finally { setBusy(false); $("prompt").focus(); }
+  if (!stoppedByUser) V.afterReply();
 }
-function stopAll(){ abort?.abort(); pendingReject?.(); }
+function stopAll(){ stoppedByUser = true; abort?.abort(); pendingReject?.(); V.speaker.stop(); V.cancel(); }
 
 function showRaw(){
   const body = $("modalBody");

@@ -6,9 +6,10 @@ that come from this machine (loopback) with a localhost Host header. POSTs also
 need the X-Ollama-GUI header, which other websites cannot send cross-origin.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 
-from . import agent_tools, core
+from . import agent_tools, core, voice
 
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
@@ -58,6 +59,10 @@ def create_router() -> APIRouter:
     @r.get("/agent")
     def agent_page():
         return Response(core.page("agent.html"), media_type="text/html", headers={"Cache-Control": "no-store"})
+
+    @r.get("/voice.js")
+    def voice_js():
+        return Response(core.page("voice.js"), media_type="text/javascript", headers={"Cache-Control": "no-store"})
 
     @r.get("/api/status")
     def status():
@@ -117,6 +122,34 @@ def create_router() -> APIRouter:
     @r.post("/api/tool/run")  # only ever called by the page after you click Run
     def tool_run(b: dict):
         return agent_tools.run(b["name"], b.get("arguments") or {}, timeout=int(b.get("timeout") or 120))
+
+    # ---------- voice (local Whisper + Piper; see voice.py) ----------
+    @r.get("/api/voice/status")
+    def voice_status():
+        return voice.status()
+
+    @r.post("/api/voice/stt")
+    async def voice_stt(request: Request, language: str = ""):
+        data = await request.body()
+        try:
+            return await run_in_threadpool(voice.transcribe, data, language)
+        except Exception as e:
+            raise HTTPException(500, f"speech-to-text failed: {e}")
+
+    @r.post("/api/voice/tts")
+    def voice_tts(b: dict):
+        try:
+            wav = voice.speak(b.get("text", ""), b.get("voice"), b.get("speed") or 1.0)
+        except Exception as e:
+            raise HTTPException(500, f"text-to-speech failed: {e}")
+        return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @r.post("/api/voice/download")
+    def voice_download(b: dict):
+        try:
+            return {"voices": voice.download_voice(b.get("voice", ""))}
+        except Exception as e:
+            raise HTTPException(400, str(e))
 
     @r.post("/api/reload")
     def reload():

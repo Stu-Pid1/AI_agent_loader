@@ -9,8 +9,9 @@ import json
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
-from . import agent_tools, core
+from . import agent_tools, core, voice
 
 PORT = int(os.environ.get("OLLAMA_GUI_PORT", "8790"))
 
@@ -71,6 +72,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.guard():
             return
         p = self.path.split("?")[0]
+        if p == "/voice.js":
+            return self.send(200, core.page("voice.js"), "text/javascript; charset=utf-8")
         if p in ("/", "/agent"):
             return self.send(200, core.page("index.html" if p == "/" else "agent.html"), "text/html; charset=utf-8")
         if p == "/api/status":
@@ -83,12 +86,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"text": core.logs()})
         if p == "/api/agents":
             return self.send(200, core.agents())
+        if p == "/api/voice/status":
+            return self.send(200, voice.status())
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
         if not self.guard():
             return
-        p, b = self.path, self.body()
+        p = self.path.split("?")[0]
+        if p == "/api/voice/stt":  # raw audio body, not JSON
+            n = int(self.headers.get("Content-Length") or 0)
+            lang = parse_qs(urlparse(self.path).query).get("language", [""])[0]
+            try:
+                return self.send(200, voice.transcribe(self.rfile.read(n), lang))
+            except Exception as e:
+                return self.send(500, {"error": f"speech-to-text failed: {e}"})
+        b = self.body()
+        if p == "/api/voice/tts":
+            try:
+                return self.send(200, voice.speak(b.get("text", ""), b.get("voice"), b.get("speed") or 1.0), "audio/wav")
+            except Exception as e:
+                return self.send(500, {"error": f"text-to-speech failed: {e}"})
+        if p == "/api/voice/download":
+            try:
+                return self.send(200, {"voices": voice.download_voice(b.get("voice", ""))})
+            except Exception as e:
+                return self.send(400, {"error": str(e)})
         if p == "/api/service":
             code, out = core.service(b.get("action", ""), b.get("args") or ())
             return self.send(code, {"output": out})

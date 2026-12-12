@@ -18,6 +18,27 @@ models (pull / unload / delete), quick chat with a GPU picker, service log.
 shell commands or read/write files. **Every call is shown to you first**: edit it, **Run**, **Refuse**
 (with a note to the agent), or **Refuse & stop**. File writes show a diff. Chats are kept in the browser.
 
+## Voice (talk to it, hear it answer)
+Fully local: your speech is transcribed by **Whisper** (faster-whisper) and replies are spoken by
+**Piper**, both running on this PC. No audio goes to any online service.
+
+- **🎤 Talk** (or Ctrl+Space): speak; it stops by itself after a short pause, transcribes, and sends
+  (untick *auto-send* to edit the text first).
+- **🔊 speak replies**: replies are read aloud sentence by sentence while they stream in.
+  Code blocks are skipped. Talking or pressing Stop cuts it off.
+- **hands-free**: after a reply has been spoken it starts listening again; 8 s of silence ends it.
+- In the agent, tool calls are never approved by voice: it says it needs your approval, and you click.
+
+Install once (no root; about 800 MB of packages and models):
+
+    bash ollama_control/scripts/setup-voice.sh                             # for the standalone server
+    bash ollama_control/scripts/setup-voice.sh /path/to/venv/bin/python    # for AI Agent Loader's venv
+
+Without Piper, replies use the browser's built-in voice. Without faster-whisper, the mic button is off.
+Settings: `OLLAMA_VOICE_STT_MODEL` (default `small`), `OLLAMA_VOICE_STT_DEVICE` (`auto`/`cuda`/`cpu`),
+`OLLAMA_VOICE_DIR` (default `~/.local/share/ollama-control`). Whisper uses the GPU only if CUDA 12
+cuBLAS/cuDNN libraries are installed, otherwise the CPU (about 1.5 s for a 6 s sentence on this PC).
+
 ## One-time setup for one-click switching
 Mode switching, start/stop and GPU settings need root. Without setup each click asks for your password
 (pkexec). With setup they are one click:
@@ -31,10 +52,10 @@ Undo: `sudo rm /usr/local/sbin/ollama-mode /etc/sudoers.d/ollama-mode`
 ## Files
 | file | what | after editing |
 |---|---|---|
-| static/index.html, static/agent.html | the two pages | refresh browser |
+| static/index.html, static/agent.html, static/voice.js | the two pages, shared voice code | refresh browser |
 | agents/*.json | agent profiles: model, system prompt, tools, thinking, gpu, options | refresh (or Edit agent in the UI) |
 | agent_tools.py | tools agents can request (add new ones here) | restart app / ↻ GUI (standalone) |
-| core.py, routes.py, standalone.py | shared logic, FastAPI router (/ollama), stdlib server | restart app / ↻ GUI |
+| core.py, routes.py, standalone.py, voice.py | shared logic, FastAPI router (/ollama), stdlib server, Whisper/Piper | restart app / ↻ GUI |
 | scripts/ollama-mode | root helper: sandbox/local, start/stop, enable/disable, gpu | re-run setup-once.sh |
 
 ## GPU placement
