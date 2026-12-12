@@ -118,6 +118,15 @@ def create_router() -> APIRouter:
         b = await request.json()
         return _proxy("/api/generate", {"model": b["model"], "keep_alive": 0})
 
+    @r.get("/api/permissions")
+    def get_permissions():
+        return {"capabilities": agent_tools.capabilities_info()}
+
+    @r.post("/api/permissions")
+    def set_permissions(b: dict):
+        agent_tools.set_permissions(b)
+        return {"capabilities": agent_tools.capabilities_info()}
+
     @r.post("/api/tool/preview")
     async def tool_preview(request: Request):
         b = await request.json()

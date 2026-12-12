@@ -93,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, core.agents())
         if p == "/api/voice/status":
             return self.send(200, voice.status())
+        if p == "/api/permissions":
+            return self.send(200, {"capabilities": agent_tools.capabilities_info()})
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -130,6 +132,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.proxy("/api/generate", {"model": b["model"], "keep_alive": 0})
         if p == "/api/agents/save":
             return self.send(200, {"id": core.save_agent(b)})
+        if p == "/api/permissions":
+            agent_tools.set_permissions(b)
+            return self.send(200, {"capabilities": agent_tools.capabilities_info()})
         if p == "/api/tool/preview":
             return self.send(200, agent_tools.preview(b["name"], b.get("arguments") or {}))
         if p == "/api/tool/run":  # only ever called by the page after you click Run

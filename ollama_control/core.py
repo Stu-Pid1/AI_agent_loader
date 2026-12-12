@@ -165,7 +165,7 @@ def agents():
         a["id"] = os.path.basename(f)[:-5]
         a["tool_schema"] = agent_tools.schema(a.get("tools", []))
         out.append(a)
-    return {"agents": out, "tools": list(agent_tools.TOOLS)}
+    return {"agents": out, "tools": list(agent_tools.TOOLS), "capabilities": agent_tools.capabilities_info()}
 
 
 def save_agent(a):

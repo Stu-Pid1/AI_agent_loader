@@ -19,6 +19,21 @@ models (pull / unload / delete), quick chat with a GPU picker, service log.
 shell commands or read/write files. **Every call is shown to you first**: edit it, **Run**, **Refuse**
 (with a note to the agent), or **Refuse & stop**. File writes show a diff. Chats are kept in the browser.
 
+## Permissions (what agents may do)
+The agent page's **Permissions** panel has one tick box per ability, for all agents:
+
+| ability | tools | |
+|---|---|---|
+| Terminal | run_command | shell commands as you (never root) |
+| Read files | read_file, list_dir | |
+| Write files | write_file | shows a diff before writing |
+| Web | fetch_url | downloads a page and reads its text (no JavaScript, no search engine) |
+
+Ticked = the agent may *ask*; every call still needs your Run click. Unticked = the tools are not
+offered to the model at all, it is told the ability is off, and the server refuses them even if called
+directly. Saved in `~/.local/share/ollama-control/permissions.json`. New abilities: add a group to
+`CAPABILITIES` in `agent_tools.py`.
+
 ## Voice (talk to it, hear it answer)
 Fully local: your speech is transcribed by **Whisper** (faster-whisper) and replies are spoken by
 **Piper**, both running on this PC. No audio goes to any online service.
