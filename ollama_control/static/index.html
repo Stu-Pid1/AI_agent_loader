@@ -176,6 +176,16 @@ async function svc(action){
   refresh();
 }
 
+// Turn raw Ollama errors into something actionable.
+function explainError(msg){
+  msg = String(msg);
+  if (/out of memory|cudaMalloc|failed to allocate/i.test(msg))
+    return msg + "\n\n→ Not enough GPU memory for this model. Try: GPUs panel → tick \"Split automatically\" and Apply (a fixed split can overfill one card); a smaller context (num_ctx); or Unload other models.";
+  if (/connection refused|could not connect|urlopen error/i.test(msg))
+    return msg + "\n\n→ Ollama isn't reachable. Check it's running and the Sandboxed/Local mode on the control page.";
+  return msg;
+}
+const DEFAULT_MAX_TOKENS = 8192;   // stops runaway replies/thinking; per agent: options.num_predict
 let gpuInit = false;
 function gpuOpt(v){ return v==="auto" ? {} : {main_gpu:+v}; }
 function renderGpus(){
@@ -239,18 +249,20 @@ async function send(){
   stoppedByUser = false;
   localStorage.chatModel = model;
   $("prompt").value=""; msgs.push({role:"user",content:text}); addMsg("user",text);
-  const box = addMsg("assistant","…"); let out="";
+  const box = addMsg("assistant","…"); let out="", thinking="";
   abort = new AbortController(); $("sendBtn").disabled=true; $("stopBtn").disabled=false;
   try {
-    const r = await fetch("api/chat",{method:"POST",headers:H,body:JSON.stringify({model,messages:msgs,options:gpuOpt($("chatGpu").value)}),signal:abort.signal});
-    if(!r.ok){ box.textContent = "Error: "+(await r.json()).error; msgs.pop(); return; }
+    const r = await fetch("api/chat",{method:"POST",headers:H,body:JSON.stringify({model,messages:msgs,options:{...gpuOpt($("chatGpu").value), num_predict:DEFAULT_MAX_TOKENS}}),signal:abort.signal});
+    if(!r.ok){ const j = await r.json(); box.textContent = "Error: "+explainError(j.error||j.detail); msgs.pop(); return; }
     await readNdjson(r, o => {
-      if (o.error) { box.textContent = "Error: "+o.error; return; }
+      if (o.error) { box.textContent = "Error: "+explainError(o.error); return; }
+      if (o.message?.thinking && !out) { thinking += o.message.thinking; box.textContent = `💭 thinking… (${thinking.trim().split(/\s+/).length} words so far)`; }
+      if (o.done && o.done_reason === "length") { out += `\n\n[stopped: reached the maximum reply length (${DEFAULT_MAX_TOKENS} tokens)]`; box.textContent = out; }
       if (o.message?.content) { out += o.message.content; V.speaker.feed(o.message.content); box.textContent = out; $("chat").scrollTop=1e9; }
       if (o.done && o.eval_count) $("chatStats").textContent = `${o.eval_count} tokens · ${(o.eval_count/(o.eval_duration/1e9)).toFixed(1)} tok/s`;
     });
-  } catch(e) { if (e.name!=="AbortError") box.textContent = "Error: "+e; }
-  finally { if(out) msgs.push({role:"assistant",content:out}); abort=null; $("sendBtn").disabled=false; $("stopBtn").disabled=true; loadModels(); }
+  } catch(e) { if (e.name!=="AbortError") box.textContent = "Error: "+explainError(e); }
+  finally { if (!out && thinking) box.textContent = "💭 (only thinking, no answer — stopped?)"; if(out) msgs.push({role:"assistant",content:out}); abort=null; $("sendBtn").disabled=false; $("stopBtn").disabled=true; loadModels(); }
   if (out && !stoppedByUser) V.afterReply(); else V.speaker.flush();
 }
 function stopGen(){ stoppedByUser = true; abort?.abort(); V.speaker.stop(); V.cancel(); }

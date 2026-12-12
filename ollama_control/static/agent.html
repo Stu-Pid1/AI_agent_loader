@@ -85,6 +85,16 @@ const H = {"Content-Type":"application/json","X-Ollama-GUI":"1"};
 const $ = id => document.getElementById(id);
 const el = (tag, props={}, ...kids) => { const e = Object.assign(document.createElement(tag), props); for (const k of kids) if (k!=null) e.append(k); return e; };
 const post = (url, body, signal) => fetch(url, {method:"POST", headers:H, body:JSON.stringify(body||{}), signal});
+// Turn raw Ollama errors into something actionable.
+function explainError(msg){
+  msg = String(msg);
+  if (/out of memory|cudaMalloc|failed to allocate/i.test(msg))
+    return msg + "\n\n→ Not enough GPU memory for this model. Try: GPUs panel → tick \"Split automatically\" and Apply (a fixed split can overfill one card); a smaller context (num_ctx); or Unload other models.";
+  if (/connection refused|could not connect|urlopen error/i.test(msg))
+    return msg + "\n\n→ Ollama isn't reachable. Check it's running and the Sandboxed/Local mode on the control page.";
+  return msg;
+}
+const DEFAULT_MAX_TOKENS = 8192;   // stops runaway replies/thinking; per agent: options.num_predict
 const MAX_STEPS = 30;   // safety: max model turns per message you send
 
 let AGENTS = [], TOOLNAMES = [], agent = null, chats = JSON.parse(localStorage.agentChats || "[]"), chat = null;
@@ -136,6 +146,7 @@ async function editAgent(isNew){
   f.temperature = el("input",{type:"number", step:"0.05", value:a.options?.temperature ?? 0.5});
   f.num_ctx = el("input",{type:"number", step:"1024", value:a.options?.num_ctx ?? 8192});
   f.timeout = el("input",{type:"number", value:a.command_timeout ?? 120});
+  f.maxTokens = el("input",{type:"number", step:"512", value:a.options?.num_predict ?? DEFAULT_MAX_TOKENS});
   f.gpu = el("select"); f.gpu.append(...[...$("gpuSel").options].map(o=>el("option",{value:o.value, textContent:o.textContent}))); f.gpu.value = String(a.gpu ?? "auto");
   const body = $("modalBody");
   body.replaceChildren(
@@ -144,14 +155,14 @@ async function editAgent(isNew){
     ...field("Model", f.model), ...field("System prompt", f.system), ...field("Tools (every call still needs your approval)", tools),
     el("div",{className:"checks"}, el("label",{}, f.think, "Thinking (models that support it)")),
     ...field("Default GPU (each chat can override next to Send)", f.gpu),
-    el("div",{className:"row"}, el("div",{style:"flex:1"}, ...field("Temperature", f.temperature)), el("div",{style:"flex:1"}, ...field("Context (num_ctx)", f.num_ctx)), el("div",{style:"flex:1"}, ...field("Command timeout (s)", f.timeout))),
+    el("div",{className:"row"}, el("div",{style:"flex:1"}, ...field("Temperature", f.temperature)), el("div",{style:"flex:1"}, ...field("Context (num_ctx)", f.num_ctx)), el("div",{style:"flex:1"}, ...field("Command timeout (s)", f.timeout)), el("div",{style:"flex:1"}, ...field("Max reply tokens", f.maxTokens))),
     el("div",{className:"row", style:"margin-top:10px; justify-content:flex-end"},
       el("button",{textContent:"Cancel", onclick:()=>$("modal").style.display="none"}),
       el("button",{className:"primary", textContent:"Save", onclick: async ()=>{
         const out = { id:f.id.value || f.name.value, name:f.name.value, description:f.description.value, model:f.model.value, system:f.system.value,
           tools:[...tools.querySelectorAll("input:checked")].map(i=>i.value), think:f.think.checked, command_timeout:+f.timeout.value,
           gpu: f.gpu.value==="auto" ? "auto" : +f.gpu.value,
-          options:{temperature:+f.temperature.value, num_ctx:+f.num_ctx.value} };
+          options:{temperature:+f.temperature.value, num_ctx:+f.num_ctx.value, num_predict:+f.maxTokens.value || DEFAULT_MAX_TOKENS} };
         const j = await (await post("api/agents/save", out)).json();
         $("modal").style.display="none"; await loadAgents(j.id);
       }})));
@@ -182,7 +193,11 @@ function addBubble(role, text){ const d = el("div",{className:"msg "+role, textC
 function addAssistant(){
   const d = el("div",{className:"msg assistant"}); const th = el("details",{className:"think"}, el("summary",{textContent:"thinking"})); const thText = el("span"); th.append(thText);
   const body = el("span"); d.append(th, body); th.style.display="none"; $("log").append(d);
-  return { node:d, set(content, thinking){ body.textContent = content||""; if (thinking){ th.style.display=""; thText.textContent=thinking; } scrollDown(); } };
+  return { node:d, set(content, thinking, live){
+    const words = thinking ? thinking.trim().split(/\s+/).length : 0;
+    body.textContent = content || (live && thinking ? `💭 thinking… (${words} words so far, click "thinking" above to watch)` : "");
+    if (thinking){ th.style.display=""; thText.textContent=thinking; th.firstChild.textContent = `thinking (${words} words)`; }
+    scrollDown(); } };
 }
 
 // ---------- tool approval cards ----------
@@ -290,6 +305,7 @@ function apiMessages(){
 function request(){
   const g = $("gpuSel").value, options = {...(agent.options||{})};
   if (g !== "auto") options.main_gpu = +g;
+  if (!options.num_predict) options.num_predict = DEFAULT_MAX_TOKENS;
   return {model:agent.model, messages:apiMessages(), tools:agent.tool_schema, options, think: agent.think || undefined};
 }
 
@@ -300,14 +316,15 @@ async function agentLoop(){
     abort = new AbortController();
     try {
       const r = await post("api/chat", request(), abort.signal);
-      if (!r.ok) { view.set("⚠ "+((await r.json()).error||r.status)); return; }
+      if (!r.ok) { const j = await r.json(); view.set("⚠ "+explainError(j.error||j.detail||r.status)); return; }
       const rd = r.body.getReader(), dec = new TextDecoder(); let buf="";
       const handle = o => {
-        if (o.error) { content += "\n⚠ "+o.error; }
+        if (o.error) { content += "\n⚠ "+explainError(o.error); }
+        if (o.done && o.done_reason === "length") content += `\n\n[stopped: reached the maximum reply length (${request().options.num_predict} tokens). Raise "Max reply tokens" in Edit agent if you need longer answers.]`;
         if (o.message?.thinking) thinking += o.message.thinking;
         if (o.message?.content) { content += o.message.content; V.speaker.feed(o.message.content); }
         if (o.message?.tool_calls) calls.push(...o.message.tool_calls);
-        view.set(content || (thinking ? "" : "…"), thinking);
+        view.set(content || (thinking ? "" : "…"), thinking, true);
         if (o.done && o.eval_count) $("stats").textContent = `${agent.model} · ${o.eval_count} tokens · ${(o.eval_count/(o.eval_duration/1e9)).toFixed(1)} tok/s · context ${o.prompt_eval_count}+${o.eval_count}`;
       };
       for(;;){ const {value,done}=await rd.read(); if(done) break; buf+=dec.decode(value,{stream:true});
