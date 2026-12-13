@@ -13,6 +13,18 @@ A local AI model runner with a browser-based GUI. Browse, download, and run Hugg
 - **Summarization & Translation** — Summarize long texts and translate between languages.
 - **Ollama Control & Ollama Agent** (Linux) — Manage a local Ollama service (sandboxed/local mode, start/stop, GPU placement, models) and chat with Ollama agents (by text or fully local voice) whose shell/file tool calls each need your approval before running. See [ollama_control/README.md](ollama_control/README.md).
 
+## Linux quick start (tested: Ubuntu 26.04, Python 3.14, RTX 5090 + RTX 3090)
+
+```bash
+python3 -m venv venv
+venv/bin/pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130
+venv/bin/pip install -r requirements.txt   # skip the torch/llama-cpp/openvoice lines if you like, see below
+CUDACXX=/usr/local/cuda/bin/nvcc CMAKE_ARGS="-DGGML_CUDA=on" venv/bin/pip install llama-cpp-python
+venv/bin/pip install --no-deps openvoice-cli
+./launch.sh        # closes an older copy, opens http://127.0.0.1:7860, logs to ~/.cache/ai-agent-loader.log
+```
+RTX 50-series cards need a CUDA 12.8+ PyTorch build (cu128/cu130); the cu121 one below does not support them.
+
 ## Requirements
 
 - Python 3.10+
