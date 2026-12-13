@@ -9,9 +9,10 @@ from core.hub_client import HubClient
 from core.cache_manager import CacheManager
 from core.model_manager import ModelManager
 from config.settings import Settings
-from ui.components import slider_with_manual_override
+from ui.components import model_folder_picker, slider_with_manual_override
 from utils.formatting import format_bytes, format_number
-from utils.gguf import ALL_VARIANTS_LABEL, group_gguf_variants, pick_default_variant
+from utils.download_options import download_options
+from utils.gguf import ALL_VARIANTS_LABEL
 
 logger = logging.getLogger("ai_agent_loader.ui.hub_browser")
 
@@ -80,7 +81,8 @@ def create_hub_browser_tab(
                 )
             with gr.Column(scale=1):
                 quant_selector = gr.Dropdown(
-                    label="Quantization to Download",
+                    label="Quantization / format to download",
+                    info="Only these files are downloaded, not the whole repo",
                     choices=[],
                     value=None,
                     interactive=True,
@@ -88,11 +90,7 @@ def create_hub_browser_tab(
                 )
                 quick_download_btn = gr.Button("Quick Download", variant="primary", interactive=False)
                 quick_load_btn = gr.Button("Load & Run", variant="secondary", interactive=False)
-                quick_save_dir = gr.Textbox(
-                    label="Save Folder",
-                    value=str(Settings.DEFAULT_CACHE_DIR),
-                    placeholder=r"e.g. G:\AI",
-                )
+                quick_save_dir = model_folder_picker()
                 quick_save_btn = gr.Button("Save Folder")
                 quick_status = gr.Textbox(label="Status", interactive=False, value="")
                 queue_preview = gr.JSON(label="Queued Downloads", value=[])
@@ -187,12 +185,12 @@ def create_hub_browser_tab(
                 gr.Warning(f"Search failed: {e}")
                 return pd.DataFrame(), []
 
-        def _quant_dropdown_choices(variants):
+        def _quant_dropdown_choices(variants, repo_total):
             choices = [
                 (f"{v.label} — {format_bytes(v.size_bytes)}", v.label) for v in variants
             ]
-            total = sum(v.size_bytes for v in variants)
-            choices.append((f"All quantizations — {format_bytes(total)} total", ALL_VARIANTS_LABEL))
+            total = repo_total or sum(v.size_bytes for v in variants)
+            choices.append((f"Everything in the repo — {format_bytes(total)}", ALL_VARIANTS_LABEL))
             return choices
 
         def on_row_select(results, evt: gr.SelectData):
@@ -217,7 +215,7 @@ def create_hub_browser_tab(
             try:
                 detail = hub_client.get_model_detail(model_id)
                 is_cached = cache_manager.is_model_cached(model_id)
-                variants = group_gguf_variants(detail.siblings)
+                variants, default_choice, kind = download_options(detail.siblings)
 
                 header = (
                     f"### {model_id}\n\n"
@@ -240,10 +238,15 @@ def create_hub_browser_tab(
                 total = format_bytes(detail.total_size_bytes) if detail.total_size_bytes else "Unknown"
                 files_text += f"\n**Total size:** {total}"
 
-                if variants:
+                if kind == "gguf":
                     files_text += (
                         f"\n\n**{len(variants)} GGUF quantization(s) available** — pick one in "
-                        f"'Quantization to Download' to only fetch that version."
+                        f"'Quantization / format to download' to only fetch that version."
+                    )
+                elif kind == "weights":
+                    files_text += (
+                        "\n\n**Pick a format** in 'Quantization / format to download' — only those weights "
+                        "plus the config/tokenizer files are fetched (ONNX/TF/Flax copies are skipped)."
                     )
 
                 if is_cached:
@@ -255,8 +258,8 @@ def create_hub_browser_tab(
 
                 if variants:
                     quant_update = gr.update(
-                        choices=_quant_dropdown_choices(variants),
-                        value=pick_default_variant(variants),
+                        choices=_quant_dropdown_choices(variants, detail.total_size_bytes),
+                        value=default_choice,
                         visible=True,
                     )
                 else:

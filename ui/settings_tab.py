@@ -1,4 +1,6 @@
 import gradio as gr
+
+from ui.components import model_folder_picker
 import logging
 
 from core.device import DeviceManager
@@ -24,12 +26,7 @@ def create_settings_tab(
                 "The folder will be created if it does not exist."
             )
             with gr.Row():
-                dir_input = gr.Textbox(
-                    label="Download Directory",
-                    value=str(Settings.DEFAULT_CACHE_DIR),
-                    placeholder=r"e.g. D:\Models or C:\Users\you\models",
-                    scale=4,
-                )
+                dir_input = model_folder_picker(label="Download Directory", scale=4)
                 save_dir_btn = gr.Button("Save", variant="primary", scale=1)
             dir_status = gr.Markdown("")
 

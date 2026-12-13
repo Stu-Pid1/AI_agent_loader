@@ -34,7 +34,11 @@ class Settings:
 
     # Load persisted download dir, fall back to HF default
     _user = _load_user_settings()
-    DEFAULT_CACHE_DIR: Path = Path(_user.get("download_dir", _HF_DEFAULT))
+    _saved = _user.get("download_dir") or ""
+    # A user_settings.json copied from Windows (e.g. "G:\\AI") is ignored on Linux.
+    if os.name != "nt" and (":\\" in _saved or "\\" in _saved or (len(_saved) > 1 and _saved[1] == ":")):
+        _saved = ""
+    DEFAULT_CACHE_DIR: Path = Path(_saved or _HF_DEFAULT)
 
     @classmethod
     def apply_download_dir(cls, path: str) -> Path:
@@ -102,8 +106,10 @@ class Settings:
 
     @classmethod
     def set_download_dir(cls, path: str) -> Path:
-        """Persist a new download directory and apply it immediately."""
-        new_path = cls.apply_download_dir(path)
+        """Persist a new download directory and apply it immediately.
+        Raises ValueError for a Windows path on Linux, a relative path or an unwritable folder."""
+        from utils.model_folders import check_folder
+        new_path = cls.apply_download_dir(str(check_folder(path)))
         user = _load_user_settings()
         user["download_dir"] = str(new_path)
         _save_user_settings(user)

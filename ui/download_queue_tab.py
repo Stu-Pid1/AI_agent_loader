@@ -5,6 +5,7 @@ from pathlib import Path
 import gradio as gr
 
 from config.settings import Settings
+from ui.components import model_folder_picker
 from utils.gguf import group_gguf_variants
 
 
@@ -14,12 +15,7 @@ def create_download_queue_tab(download_queue_state, cache_manager, hub_client):
         gr.Markdown("Track queued model downloads, cancel pending entries, and change the save directory.")
 
         with gr.Row():
-            queue_dir_input = gr.Textbox(
-                label="Save Folder",
-                value=str(Settings.DEFAULT_CACHE_DIR),
-                placeholder=r"e.g. G:\AI\models",
-                scale=4,
-            )
+            queue_dir_input = model_folder_picker(scale=4)
             queue_dir_btn = gr.Button("Update Save Folder", variant="primary", scale=1)
         queue_dir_status = gr.Textbox(label="Folder Status", interactive=False, value="")
 

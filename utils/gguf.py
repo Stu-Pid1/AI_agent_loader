@@ -26,6 +26,41 @@ _QUANT_ORDER = [
 ALL_VARIANTS_LABEL = "__ALL__"
 
 
+def is_mmproj(filename: str) -> bool:
+    """Vision projector files (mmproj-*.gguf) aren't a quantization of the model."""
+    return filename.rsplit("/", 1)[-1].lower().startswith("mmproj")
+
+
+def _common_prefix(stems: List[str]) -> str:
+    """Shared model-name prefix of several GGUF file names, cut at a separator."""
+    if len(stems) < 2:
+        return ""
+    p = stems[0]
+    for s in stems[1:]:
+        while not s.startswith(p):
+            p = p[:-1]
+    cut = max(p.rfind(c) for c in "-_.")
+    return p[: cut + 1] if cut >= 0 else ""
+
+
+def _label_for(base: str, prefix: str = "") -> str:
+    """Quant label from the file name, else from its folder (repos like
+    'UD-Q4_K_XL/model-00001-of-00002.gguf' keep each quant in a subfolder)."""
+    parts = base.split("/")
+    stem = parts[-1][: -len(".gguf")]
+    match = _QUANT_RE.search(stem)
+    if match:
+        # keep what tells builds apart ("UD-", "noMTP-", "draft-"), drop the model name
+        rest = stem[len(prefix):] if prefix and stem.startswith(prefix) else ""
+        if rest and rest.upper().endswith(match.group(1).upper()) and len(rest) <= 40:
+            return rest[: len(rest) - len(match.group(1))] + match.group(1).upper()
+        return match.group(1).upper()
+    for folder in reversed(parts[:-1]):
+        if _QUANT_RE.search(folder):
+            return folder.upper()
+    return base
+
+
 @dataclass
 class GGUFVariant:
     label: str
@@ -34,8 +69,9 @@ class GGUFVariant:
 
 
 def _quant_sort_key(label: str):
+    core = re.split(r"[-_.](?=I?Q\d|[BF]F?\d)", label)[-1]  # "UD-Q4_K_XL" sorts as "Q4_K_XL"
     try:
-        return (_QUANT_ORDER.index(label), label)
+        return (_QUANT_ORDER.index(core), label)
     except ValueError:
         return (len(_QUANT_ORDER), label)
 
@@ -49,18 +85,20 @@ def group_gguf_variants(file_entries: List[Dict]) -> List[GGUFVariant]:
     smallest/lowest-quality quant to largest.
     """
     groups: Dict[str, GGUFVariant] = {}
+    stems = sorted({_MULTIPART_RE.sub(".gguf", e.get("filename", "")).rsplit("/", 1)[-1][:-5]
+                    for e in file_entries
+                    if e.get("filename", "").lower().endswith(".gguf") and not is_mmproj(e.get("filename", ""))})
+    prefix = _common_prefix(stems)
     for entry in file_entries:
         filename = entry.get("filename", "")
-        if not filename.lower().endswith(".gguf"):
+        if not filename.lower().endswith(".gguf") or is_mmproj(filename):
             continue
         size = entry.get("size") or 0
 
         multipart = _MULTIPART_RE.search(filename)
         base = filename[: multipart.start()] + ".gguf" if multipart else filename
 
-        stem = base[: -len(".gguf")]
-        match = _QUANT_RE.search(stem)
-        label = match.group(1).upper() if match else base
+        label = _label_for(base, prefix)
 
         variant = groups.setdefault(label, GGUFVariant(label=label))
         variant.files.append(filename)
@@ -76,6 +114,6 @@ def pick_default_variant(variants: List[GGUFVariant]) -> Optional[str]:
         return None
     for preferred in ("Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_M"):
         for v in variants:
-            if v.label == preferred:
+            if v.label == preferred or v.label.endswith("-" + preferred):
                 return v.label
     return variants[0].label

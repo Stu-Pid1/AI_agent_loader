@@ -117,3 +117,22 @@ def build_compatible_dropdown_choices(model_ids: Sequence[str], allowed_tags: It
         label = model_id if compatible else f"{model_id} ❌"
         choices.append((label, model_id))
     return choices
+
+
+def model_folder_picker(label="Model folder", scale=None, **kwargs):
+    """Folder chooser for where models are downloaded and looked for: lists the current
+    folder, an AI folder on each mounted drive (with free space) and the Hugging Face
+    default, and still lets you type any path."""
+    from config.settings import Settings
+    from utils.model_folders import suggested_folders
+
+    current = str(Settings.DEFAULT_CACHE_DIR)
+    return gr.Dropdown(
+        label=label,
+        choices=suggested_folders(current),
+        value=current,
+        allow_custom_value=True,
+        info="Downloads are saved here and downloaded models are found here. Pick a drive or type a path (~/ works).",
+        scale=scale,
+        **kwargs,
+    )
