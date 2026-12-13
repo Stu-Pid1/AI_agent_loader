@@ -124,8 +124,17 @@ def create_router() -> APIRouter:
 
     @r.post("/api/permissions")
     def set_permissions(b: dict):
+        if b.get("setup"):
+            agent_tools.setup_action(b["setup"])
         agent_tools.set_permissions(b)
         return {"capabilities": agent_tools.capabilities_info()}
+
+    @r.get("/api/screen/{name}")
+    def screen_image(name: str):
+        data = agent_tools.desktop.shot_bytes(name)
+        if data is None:
+            raise HTTPException(404, "no such screenshot")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @r.post("/api/tool/preview")
     async def tool_preview(request: Request):

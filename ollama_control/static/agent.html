@@ -112,8 +112,14 @@ function renderPerms(){
       const r = await post("api/permissions", {[c.id]: cb.checked}); const j = await r.json();
       CAPS = j.capabilities || CAPS; renderPerms(); if (agent) pickAgent(agent.id, true);
     }});
+    const extra = [];
+    if (c.setup) extra.push(el("br"), el("button", {textContent: c.setup.label, title: c.setup.help, onclick: async (e) => {
+      e.preventDefault(); if (!confirm(c.setup.help)) return;
+      const j = await (await post("api/permissions", {setup: c.setup.action})).json(); CAPS = j.capabilities || CAPS; renderPerms();
+    }}));
+    if (c.warning) extra.push(el("br"), el("span", {className:"off", textContent: "⚠ " + c.warning}));
     box.append(el("label", {title: c.tools.join(", ")}, cb,
-      el("span", {}, el("span", {textContent: c.label, className: c.allowed ? "" : "off"}), el("br"), el("span", {className:"dim", textContent: c.help}))));
+      el("span", {}, el("span", {textContent: c.label, className: c.allowed ? "" : "off"}), el("br"), el("span", {className:"dim", textContent: c.help}), ...extra)));
   }
 }
 let AGENTS = [], TOOLNAMES = [], agent = null, chats = JSON.parse(localStorage.agentChats || "[]"), chat = null;
@@ -255,6 +261,8 @@ function renderCard(tc, result){
     note.remove(); bar.remove();
     if (r._meta.note) card.append(el("div",{className:"dim", textContent:"Your note: "+r._meta.note}));
     out.textContent = r._meta.output ?? r.content; out.style.display = "";
+    if (r._meta.image) card.append(el("a", {href:"api/screen/"+r._meta.image, target:"_blank"},
+      el("img", {src:"api/screen/"+r._meta.image, alt:"screenshot", style:"max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:6px"})));
   };
   if (result) { finish(result); return null; }
 
@@ -263,7 +271,7 @@ function renderCard(tc, result){
     const j = await (await post("api/tool/preview",{name, arguments:collect()})).json();
     if (j.text) { prev.style.display=""; prev.replaceChildren(...j.text.split("\n").map(l => el("div",{className: l.startsWith("+")&&!l.startsWith("+++") ? "add" : l.startsWith("-")&&!l.startsWith("---") ? "del" : "", textContent:l||" "}))); }
   };
-  const collect = () => { const a = {}; for (const f of fields) { if (f.input.value==="" && f.orig==="") continue; let v=f.input.value; try { if (!["command","content","path","cwd"].includes(f.k) && /^[\[{0-9tfn-]/.test(v)) v = JSON.parse(v); } catch {} a[f.k]=v; } return a; };
+  const collect = () => { const a = {}; for (const f of fields) { if (f.input.value==="" && f.orig==="") continue; let v=f.input.value; try { if (!["command","content","path","cwd","text","keys","url","app","file","filter","button"].includes(f.k) && /^[\[{0-9tfn-]/.test(v)) v = JSON.parse(v); } catch {} a[f.k]=v; } return a; };
   refreshPreview();
   fields.forEach(f => f.input.addEventListener("change", refreshPreview));
   setTimeout(()=>(fields[0]?.input || runB).focus(), 0);
@@ -278,7 +286,14 @@ function renderCard(tc, result){
       let content = r.output;
       if (edited) content = "Note: the user edited the call before running it. Actually ran with arguments: " + JSON.stringify(args) + "\n\n" + content;
       if (note.value) content += "\n\nUser note: " + note.value;
-      done({role:"tool", tool_name:name, content, _meta:{status:"ran", ok:r.ok, edited, args, note:note.value, output:r.output}}, false);
+      const msg = {role:"tool", tool_name:name, content, _meta:{status:"ran", ok:r.ok, edited, args, note:note.value, output:r.output, image:r.image}};
+      if (r.image) {
+        if (agent.vision) {   // the model can look at it
+          const b = await (await fetch("api/screen/"+r.image)).blob();
+          msg.images = [await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result.split(",")[1]); fr.readAsDataURL(b); })];
+        } else msg.content += "\n\n(Your model cannot see images, so you did not receive the picture. The user can see it. Ask them what is on screen if you need to know.)";
+      }
+      done(msg, false);
     };
     const deny = (why, stop) => ({role:"tool", tool_name:name,
       content: "The user REFUSED to run this call; it did not run." + (note.value ? " User note: "+note.value : "") + (stop ? " The user asked you to stop and wait for their next message." : ""),

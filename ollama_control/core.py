@@ -154,6 +154,21 @@ def shutdown_ollama(stop_ollama=True):
 
 
 # ---------- agent profiles ----------
+_vision_cache = {}
+
+
+def _has_vision(model):
+    """True if the Ollama model can look at images (so screenshots are sent to it)."""
+    if not model:
+        return False
+    if model not in _vision_cache:
+        try:
+            _vision_cache[model] = "vision" in ollama_json("/api/show", {"model": model}, timeout=5).get("capabilities", [])
+        except Exception:
+            return False
+    return _vision_cache[model]
+
+
 def agents():
     out = []
     for f in sorted(glob.glob(os.path.join(AGENTS, "*.json"))):
@@ -164,6 +179,7 @@ def agents():
             a = {"name": os.path.basename(f), "error": str(e)}
         a["id"] = os.path.basename(f)[:-5]
         a["tool_schema"] = agent_tools.schema(a.get("tools", []))
+        a["vision"] = _has_vision(a.get("model"))
         out.append(a)
     return {"agents": out, "tools": list(agent_tools.TOOLS), "capabilities": agent_tools.capabilities_info()}
 

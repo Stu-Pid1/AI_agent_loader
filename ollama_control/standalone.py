@@ -95,6 +95,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, voice.status())
         if p == "/api/permissions":
             return self.send(200, {"capabilities": agent_tools.capabilities_info()})
+        if p.startswith("/api/screen/"):
+            data = agent_tools.desktop.shot_bytes(p.rsplit("/", 1)[1])
+            return self.send(200, data, "image/jpeg") if data else self.send(404, {"error": "no such screenshot"})
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -133,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/agents/save":
             return self.send(200, {"id": core.save_agent(b)})
         if p == "/api/permissions":
+            if b.get("setup"):
+                agent_tools.setup_action(b["setup"])
             agent_tools.set_permissions(b)
             return self.send(200, {"capabilities": agent_tools.capabilities_info()})
         if p == "/api/tool/preview":

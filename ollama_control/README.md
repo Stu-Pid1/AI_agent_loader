@@ -27,7 +27,15 @@ The agent page's **Permissions** panel has one tick box per ability, for all age
 | Terminal | run_command | shell commands as you (never root) |
 | Read files | read_file, list_dir | |
 | Write files | write_file | shows a diff before writing |
-| Web | fetch_url | downloads a page and reads its text (no JavaScript, no search engine) |
+| Read web pages | fetch_url | downloads a page and reads its text (no JavaScript, no search engine) |
+| Web browser | open_url | opens a page in your normal browser, on screen |
+| Apps & files | list_apps, launch_app, open_path | starts installed apps (.desktop files), opens files/folders |
+| See the screen | screenshot | all monitors via the GNOME screenshot portal; needs one click on **Allow in GNOME** |
+| Keyboard & mouse | type_text, press_keys, mouse_move, mouse_click, scroll | virtual devices via /dev/uinput (works on Wayland) |
+
+Keyboard and mouse actions wait 3 s after you click Run (`delay_seconds`) so you can click into the
+target window first. Screenshots are shown on the card; only models with vision (e.g. `qwen2.5vl`,
+`gemma3`) are sent the picture. The **Desktop helper** agent is set up for this kind of work.
 
 Ticked = the agent may *ask*; every call still needs your Run click. Unticked = the tools are not
 offered to the model at all, it is told the ability is off, and the server refuses them even if called
