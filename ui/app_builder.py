@@ -24,6 +24,7 @@ from ui.download_queue_tab import create_download_queue_tab
 from ui.agent_orchestrator_tab import create_agent_orchestrator_tab
 from ui.ollama_tab import create_ollama_tabs
 from ui.components import build_compatible_dropdown_choices
+from utils.shutdown import from_this_pc, shutdown_all
 
 
 def build_app() -> tuple:
@@ -33,9 +34,34 @@ def build_app() -> tuple:
     model_manager = ModelManager(registry)
 
     with gr.Blocks(title=Settings.APP_TITLE) as app:
-        gr.Markdown(f"# {Settings.APP_TITLE}")
-        gr.Markdown(
-            "Browse, download, and run AI models from Hugging Face Hub locally."
+        with gr.Row(equal_height=True):
+            with gr.Column(scale=8):
+                gr.Markdown(f"# {Settings.APP_TITLE}")
+                gr.Markdown(
+                    "Browse, download, and run AI models from Hugging Face Hub locally."
+                )
+            shutdown_btn = gr.Button("⏻ Shut down", variant="stop", scale=1, min_width=140)
+        shutdown_ok = gr.Checkbox(visible=False)
+        shutdown_msg = gr.HTML()
+
+        def on_shutdown(confirmed, request: gr.Request):
+            if not confirmed:
+                return gr.update()
+            if not from_this_pc(request):
+                return "<p style='color:#c00'>Shut down only works from this PC (http://127.0.0.1:{}/).</p>".format(Settings.SERVER_PORT)
+            lines = shutdown_all(model_manager)
+            items = "".join(f"<li>{line}</li>" for line in lines)
+            return (
+                "<div style='padding:12px;border:2px solid #c00;border-radius:8px'>"
+                f"<h2>Shut down</h2><ul>{items}</ul>"
+                "<p>You can close this tab. Start again from the <b>AI Agent Loader</b> launcher.</p></div>"
+            )
+
+        shutdown_btn.click(
+            on_shutdown, inputs=[shutdown_ok], outputs=[shutdown_msg],
+            js="""() => confirm("Shut down everything?\\n\\n• Unload the model loaded in this app\\n"
+                + "• Unload Ollama's models and stop the Ollama service (frees GPU memory)\\n"
+                + "• Close the AI Agent Loader web server\\n\\nStart again from the AI Agent Loader launcher.")""",
         )
 
         download_queue_state = gr.State([])
