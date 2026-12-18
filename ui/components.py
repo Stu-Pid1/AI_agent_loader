@@ -133,6 +133,25 @@ def build_compatible_dropdown_choices(model_ids: Sequence[str], allowed_tags: It
     return choices
 
 
+def save_models_folder(path: str, cache_manager) -> str:
+    """The one way to change where models live (Settings, Hub Browser and Download Queue all
+    use it): saves the folder, rescans it, and points Ollama at <folder>/ollama/models."""
+    from config.settings import Settings
+    path = (path or "").strip()
+    if not path:
+        raise ValueError("Please enter a folder.")
+    new_path = Settings.set_download_dir(path)
+    cache_manager._cache_dir = new_path
+    msg = f"**Saved.** All models (downloads and Ollama) now live in `{new_path}`."
+    try:
+        from ollama_control import core as ollama_core
+        code, out = ollama_core.set_models_dir(new_path)
+        msg += f"\n\nOllama: {out}" if code == 200 else f"\n\n⚠ Ollama: {out}"
+    except Exception as e:
+        msg += f"\n\n⚠ Ollama: couldn't update its models folder ({e})."
+    return msg
+
+
 def model_folder_picker(label="Model folder", scale=None, **kwargs):
     """Folder chooser for where models are downloaded and looked for: lists the current
     folder, an AI folder on each mounted drive (with free space) and the Hugging Face
@@ -146,7 +165,7 @@ def model_folder_picker(label="Model folder", scale=None, **kwargs):
         choices=suggested_folders(current),
         value=current,
         allow_custom_value=True,
-        info="Downloads are saved here and downloaded models are found here. Pick a drive or type a path (~/ works).",
+        info="One folder for all models: downloads are saved and found here, and Ollama uses its ollama/models subfolder. Click Save to apply.",
         scale=scale,
         **kwargs,
     )

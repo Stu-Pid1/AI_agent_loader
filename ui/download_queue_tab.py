@@ -5,7 +5,7 @@ from pathlib import Path
 import gradio as gr
 
 from config.settings import Settings
-from ui.components import model_folder_picker
+from ui.components import model_folder_picker, save_models_folder
 from utils.gguf import group_gguf_variants
 
 
@@ -181,13 +181,8 @@ def create_download_queue_tab(download_queue_state, cache_manager, hub_client):
             return queue_items[evt.index[0]]
 
         def update_save_dir(path: str):
-            path = (path or "").strip()
-            if not path:
-                return "**Error:** Please enter a directory path.", str(Settings.DEFAULT_CACHE_DIR)
             try:
-                new_path = Settings.set_download_dir(path)
-                cache_manager._cache_dir = new_path
-                return f"**Saved.** Downloads will go to `{new_path}`", str(new_path)
+                return save_models_folder(path, cache_manager), str(Settings.DEFAULT_CACHE_DIR)
             except Exception as e:
                 return f"**Error:** {e}", str(Settings.DEFAULT_CACHE_DIR)
 

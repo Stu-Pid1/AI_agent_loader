@@ -68,6 +68,23 @@ RTX 50-series cards need a CUDA 12.8+ PyTorch build (cu128/cu130); the cu121 one
    # Edit .env and add your HF token
    ```
 
+## Where models are stored
+One folder holds every model:
+
+| | Linux | Windows |
+|---|---|---|
+| models folder (Hugging Face downloads) | `/run/media/stu/fast_1T_a/AI` | `G:\AI` |
+| Ollama's models (`OLLAMA_MODELS`) | `/run/media/stu/fast_1T_a/AI/ollama/models` | `G:\AI\ollama\models` |
+
+Change it under Settings (or the folder picker in Hub Browser / Download Queue; they are the same
+setting). Saving also points Ollama at `<folder>/ollama/models` and restarts it. Existing models are
+not moved: move them yourself. The choice is saved per OS in `user_settings.json`
+(`models_root_linux` / `models_root_windows`); the environment variable `AI_MODELS_DIR` overrides it.
+The defaults live in `config/model_root.py`. On Linux, Ollama's folder is set via the root helper
+(re-run `sudo bash ollama_control/scripts/setup-once.sh` once so this needs no password); on Windows
+via the user variable `OLLAMA_MODELS`. Ollama Control shows a warning with a fix button if Ollama
+uses a different folder.
+
 ## Usage
 
 ```bash

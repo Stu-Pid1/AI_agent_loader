@@ -1,27 +1,12 @@
 import os
-import json
 from pathlib import Path
 from dotenv import load_dotenv
 
+from config import model_root
+
 load_dotenv()
 
-_USER_SETTINGS_FILE = Path(__file__).parent.parent / "user_settings.json"
-_HF_DEFAULT = Path(os.getenv("HF_HOME", Path.home() / ".cache" / "huggingface" / "hub"))
-
-
-def _load_user_settings() -> dict:
-    try:
-        if _USER_SETTINGS_FILE.exists():
-            return json.loads(_USER_SETTINGS_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
-    return {}
-
-
-def _save_user_settings(data: dict) -> None:
-    _USER_SETTINGS_FILE.write_text(
-        json.dumps(data, indent=2, default=str), encoding="utf-8"
-    )
+_USER_SETTINGS_FILE = model_root.SETTINGS_FILE
 
 
 class Settings:
@@ -32,13 +17,9 @@ class Settings:
     HF_TOKEN = os.getenv("HF_TOKEN", None)
     HF_HOME = os.getenv("HF_HOME", None)
 
-    # Load persisted download dir, fall back to HF default
-    _user = _load_user_settings()
-    _saved = _user.get("download_dir") or ""
-    # A user_settings.json copied from Windows (e.g. "G:\\AI") is ignored on Linux.
-    if os.name != "nt" and (":\\" in _saved or "\\" in _saved or (len(_saved) > 1 and _saved[1] == ":")):
-        _saved = ""
-    DEFAULT_CACHE_DIR: Path = Path(_saved or _HF_DEFAULT)
+    # Where all models live (see config/model_root.py): /run/media/stu/fast_1T_a/AI on Linux,
+    # G:\\AI on Windows, unless changed in the web interface. Ollama uses <this>/ollama/models.
+    DEFAULT_CACHE_DIR: Path = model_root.configured_root(_USER_SETTINGS_FILE)
 
     @classmethod
     def apply_download_dir(cls, path: str) -> Path:
@@ -110,10 +91,14 @@ class Settings:
         Raises ValueError for a Windows path on Linux, a relative path or an unwritable folder."""
         from utils.model_folders import check_folder
         new_path = cls.apply_download_dir(str(check_folder(path)))
-        user = _load_user_settings()
-        user["download_dir"] = str(new_path)
-        _save_user_settings(user)
+        model_root.save_root(new_path, _USER_SETTINGS_FILE)
         return new_path
 
 
-Settings.apply_download_dir(str(Settings.DEFAULT_CACHE_DIR))
+try:
+    Settings.apply_download_dir(str(Settings.DEFAULT_CACHE_DIR))
+except OSError as _e:   # e.g. the models drive isn't mounted yet: start anyway, say why
+    import logging
+    logging.getLogger("ai_agent_loader.settings").warning(
+        f"Models folder {Settings.DEFAULT_CACHE_DIR} is not available ({_e}). "
+        "Mount the drive or pick another folder in Settings.")

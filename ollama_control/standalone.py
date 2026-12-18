@@ -133,6 +133,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/service":
             code, out = core.service(b.get("action", ""), b.get("args") or ())
             return self.send(code, {"output": out})
+        if p == "/api/models_dir":
+            code, out = core.set_models_dir(b.get("root"))
+            return self.send(code, {"output": out, "models_dir": core.models_dir_info()})
         if p == "/api/pull":
             return self.stream("/api/pull", {"model": b["model"], "stream": True})
         if p == "/api/chat":

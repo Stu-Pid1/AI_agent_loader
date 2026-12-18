@@ -80,7 +80,7 @@ Undo: `sudo rm /usr/local/sbin/ollama-mode /etc/sudoers.d/ollama-mode`
 | agents/*.json | agent profiles: model, system prompt, tools, thinking, gpu, options | refresh (or Edit agent in the UI) |
 | agent_tools.py | tools agents can request (add new ones here) | restart app / ↻ GUI (standalone) |
 | core.py, routes.py, standalone.py, voice.py | shared logic, FastAPI router (/ollama), stdlib server, Whisper/Piper | restart app / ↻ GUI |
-| scripts/ollama-mode | root helper: sandbox/local, start/stop, enable/disable, gpu | re-run setup-once.sh |
+| scripts/ollama-mode | root helper: sandbox/local, start/stop, enable/disable, gpu, models | re-run setup-once.sh |
 
 ## Context window (grows automatically)
 Both chats size `num_ctx` for you. A chat starts at the agent's "Starting context" (quick chat: the
@@ -96,6 +96,13 @@ the model in system RAM, much slower). After each reply `api/ps` shows what Olla
 which corrects the estimate and catches a real spill. Past the model's maximum Ollama drops the oldest
 messages; you get a warning to start a new chat. To fit roughly twice the context, set
 `OLLAMA_KV_CACHE_TYPE=q8_0` and `OLLAMA_FLASH_ATTENTION=1` on the Ollama service (the estimate reads it).
+
+## Models folder
+Ollama's models live in `<app models folder>/ollama/models` (default
+`/run/media/stu/fast_1T_a/AI/ollama/models`, Windows `G:\AI\ollama\models`; see the main README).
+Changing the folder in the app writes `OLLAMA_MODELS` to
+`/etc/systemd/system/ollama.service.d/zz-models.conf` via `ollama-mode models <folder>` and restarts
+Ollama. If the service uses a different folder, the control page shows a warning with a button to fix it.
 
 ## GPU placement
 - Per chat / per agent (no restart): GPU auto / one specific card. Uses Ollama's `main_gpu`

@@ -45,7 +45,22 @@ case "${1:-}" in
     chmod 644 "$D/gpu.conf"
     systemctl daemon-reload
     systemctl restart --no-block "$SVC" ;;
+  models)    # models <folder>: where Ollama keeps its models (OLLAMA_MODELS), e.g. models /run/media/stu/fast_1T_a/AI/ollama/models
+    DIR="${2:-}"
+    [[ "$DIR" =~ ^/[A-Za-z0-9._/@+-]+$ && "$DIR" != *..* ]] || { echo "folder must be an absolute path of letters, digits and . _ - + @ /" >&2; exit 2; }
+    [ -d "$DIR" ] || { echo "no such folder: $DIR" >&2; exit 2; }
+    {
+      echo "# Written by ollama-mode (Ollama Control / AI Agent Loader). Where models are stored;"
+      echo "# set from the app's models folder (<folder>/ollama/models). Named zz- so it wins over override.conf."
+      echo "[Unit]"
+      echo "RequiresMountsFor=$DIR"
+      echo "[Service]"
+      echo "Environment=\"OLLAMA_MODELS=$DIR\""
+    } > "$D/zz-models.conf"
+    chmod 644 "$D/zz-models.conf"
+    systemctl daemon-reload
+    systemctl restart --no-block "$SVC" ;;
   *)
-    echo "usage: ollama-mode sandbox|local|start|stop|restart|enable|disable|gpu <0|1> <auto|A,B> [all|N]" >&2
+    echo "usage: ollama-mode sandbox|local|start|stop|restart|enable|disable|gpu <0|1> <auto|A,B> [all|N]|models <folder>" >&2
     exit 2 ;;
 esac

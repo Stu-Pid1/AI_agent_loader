@@ -23,7 +23,7 @@ LOCAL_HELPER = os.path.join(PKG, "scripts", "ollama-mode")
 DROPIN = "/etc/systemd/system/ollama.service.d"
 HELPER = "/usr/local/sbin/ollama-mode"     # installed by scripts/setup-once.sh
 HOSTS = {"sandbox": "10.77.0.1:11434", "local": "127.0.0.1:11434"}
-SERVICE_ACTIONS = ("sandbox", "local", "start", "stop", "restart", "enable", "disable", "gpu")
+SERVICE_ACTIONS = ("sandbox", "local", "start", "stop", "restart", "enable", "disable", "gpu", "models")
 
 
 class Upstream(Exception):
@@ -109,7 +109,7 @@ def gpu_settings():
 def status(standalone):
     m = mode()
     s = {"mode": m, "host": HOSTS[m], "helper": os.path.exists(HELPER), "gpus": gpus(),
-         "gpu": gpu_settings(), "standalone": standalone}
+         "gpu": gpu_settings(), "standalone": standalone, "models_dir": models_dir_info()}
     s["active"] = run(["systemctl", "is-active", "ollama"])[1]
     s["enabled"] = run(["systemctl", "is-enabled", "ollama"])[1]
     try:
@@ -134,6 +134,9 @@ def service(action, args=()):
         if not (len(args) in (2, 3) and re.fullmatch(r"[01]", args[0]) and re.fullmatch(r"auto|\d{1,3},\d{1,3}", args[1])
                 and (len(args) == 2 or re.fullmatch(r"all|\d", args[2]))):
             return 400, "bad gpu args"
+    elif action == "models":
+        if not (len(args) == 1 and _SAFE_DIR.match(args[0]) and ".." not in args[0]):
+            return 400, "bad models folder"
     elif args:
         return 400, "unexpected args"
     if os.path.exists(HELPER):
@@ -151,6 +154,86 @@ def shutdown_ollama(stop_ollama=True):
     if not stop_ollama:
         return 200, "Ollama left running"
     return service("stop")
+
+
+# ---------- where Ollama keeps its models ----------
+def _load_model_root():
+    """config/model_root.py, loaded by file path: importing the `config` package would pull in
+    the main app's dependencies, which the standalone server's Python may not have."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "ai_model_root", os.path.join(os.path.dirname(PKG), "config", "model_root.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+model_root = _load_model_root()
+_SAFE_DIR = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
+
+
+def models_dir_actual():
+    """OLLAMA_MODELS the Ollama service is really using (None if unknown)."""
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+                return winreg.QueryValueEx(k, "OLLAMA_MODELS")[0]
+        except OSError:
+            return os.path.join(os.path.expanduser("~"), ".ollama", "models")
+    code, out = run(["systemctl", "show", "ollama", "-p", "Environment", "--value"], timeout=5)
+    if code:
+        return None
+    m = re.search(r'(?:^|\s)"?OLLAMA_MODELS=([^"\s]+)', out)
+    return m.group(1) if m else "/usr/share/ollama/.ollama/models (Ollama's default)"
+
+
+def models_dir_info():
+    expected = str(model_root.ollama_dir())
+    actual = models_dir_actual()
+    return {"expected": expected, "actual": actual, "root": str(model_root.configured_root()),
+            "match": actual is None or os.path.normpath(actual) == os.path.normpath(expected)}
+
+
+def _count_ollama_models(d):
+    try:
+        return sum(len(files) for _, _, files in os.walk(os.path.join(d, "manifests")))
+    except OSError:
+        return 0
+
+
+def set_models_dir(root=None):
+    """Point Ollama at <root>/ollama/models (default: the app's models folder) and restart it.
+    Returns (http_code, message). Models already in the old folder are not moved."""
+    target = str(model_root.ollama_dir(root))
+    try:
+        os.makedirs(target, exist_ok=True)
+    except OSError as e:
+        return 500, f"Can't create {target}: {e}"
+    old = models_dir_actual()
+    if old and os.path.normpath(old) == os.path.normpath(target):
+        return 200, f"Ollama already uses {target}"
+    if os.name == "nt":
+        code, out = run(["setx", "OLLAMA_MODELS", target])
+        if code:
+            return 500, f"setx failed: {out}"
+        os.environ["OLLAMA_MODELS"] = target
+        run(["taskkill", "/F", "/IM", "ollama app.exe"]); run(["taskkill", "/F", "/IM", "ollama.exe"])
+        app = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama app.exe")
+        if os.path.exists(app):
+            subprocess.Popen([app], env={**os.environ, "OLLAMA_MODELS": target})
+        code, out = 200, "Ollama restarted" if os.path.exists(app) else "start Ollama again to use it"
+    else:
+        if not _SAFE_DIR.match(target) or ".." in target:
+            return 400, f"Ollama can't use {target}: only letters, digits and . _ - + @ / are allowed in the path"
+        code, out = service("models", [target])
+        if code != 200:
+            return code, f"Couldn't point Ollama at {target}: {out}"
+    msg = f"Ollama now keeps its models in {target} ({out})."
+    if old and os.path.isdir(old) and _count_ollama_models(old) and not _count_ollama_models(target):
+        msg += (f" Your existing Ollama models are still in {old}: move its contents (blobs/ and "
+                f"manifests/) into {target} and restart Ollama to see them again.")
+    return 200, msg
 
 
 # ---------- context window sizing ----------

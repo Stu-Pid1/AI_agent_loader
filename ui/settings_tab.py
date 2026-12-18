@@ -1,6 +1,6 @@
 import gradio as gr
 
-from ui.components import model_folder_picker
+from ui.components import model_folder_picker, save_models_folder
 import logging
 
 from core.device import DeviceManager
@@ -22,8 +22,10 @@ def create_settings_tab(
         # --- Download Directory ---
         with gr.Accordion("Download Directory", open=True):
             gr.Markdown(
-                "Set where models are downloaded and stored. "
-                "The folder will be created if it does not exist."
+                "One folder for all AI models: Hugging Face downloads go straight into it and "
+                "Ollama keeps its models in its `ollama/models` subfolder. Defaults: "
+                "`/run/media/stu/fast_1T_a/AI` (Linux), `G:\\AI` (Windows). Saving also points "
+                "Ollama at the new folder (restarts Ollama). Existing models are not moved."
             )
             with gr.Row():
                 dir_input = model_folder_picker(label="Download Directory", scale=4)
@@ -62,17 +64,8 @@ def create_settings_tab(
 
         # --- Event Handlers ---
         def save_download_dir(path: str):
-            path = path.strip()
-            if not path:
-                return "**Error:** Please enter a directory path.", str(Settings.DEFAULT_CACHE_DIR)
             try:
-                new_path = Settings.set_download_dir(path)
-                # Update the cache manager to scan the new directory
-                cache_manager._cache_dir = new_path
-                return (
-                    f"**Saved.** Models will be downloaded to `{new_path}`",
-                    str(new_path),
-                )
+                return save_models_folder(path, cache_manager), str(Settings.DEFAULT_CACHE_DIR)
             except Exception as e:
                 return f"**Error:** {e}", str(Settings.DEFAULT_CACHE_DIR)
 

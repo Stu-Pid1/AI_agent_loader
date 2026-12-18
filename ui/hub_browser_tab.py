@@ -9,7 +9,7 @@ from core.hub_client import HubClient
 from core.cache_manager import CacheManager
 from core.model_manager import ModelManager
 from config.settings import Settings
-from ui.components import model_folder_picker, slider_with_manual_override
+from ui.components import model_folder_picker, save_models_folder, slider_with_manual_override
 from utils.formatting import format_bytes, format_number
 from utils.download_options import download_options
 from utils.gguf import ALL_VARIANTS_LABEL
@@ -133,17 +133,9 @@ def create_hub_browser_tab(
             ]
 
         def update_save_dir(path: str):
-            path = (path or "").strip()
-            if not path:
-                return "**Error:** Please enter a directory path.", str(Settings.DEFAULT_CACHE_DIR), []
             try:
-                new_path = Settings.set_download_dir(path)
-                cache_manager._cache_dir = new_path
-                return (
-                    f"**Saved.** Models will be downloaded to `{new_path}`",
-                    str(new_path),
-                    build_queue_rows(download_queue_state.value),
-                )
+                msg = save_models_folder(path, cache_manager)
+                return msg, str(Settings.DEFAULT_CACHE_DIR), build_queue_rows(download_queue_state.value)
             except Exception as e:
                 return f"**Error:** {e}", str(Settings.DEFAULT_CACHE_DIR), build_queue_rows(download_queue_state.value)
 
@@ -310,7 +302,9 @@ def create_hub_browser_tab(
                     allow_patterns = list(match.files)
                     selected_size = match.size_bytes
 
-            target_dir = (save_path or "").strip() or str(Settings.DEFAULT_CACHE_DIR)
+            # Always the saved models folder: a folder picked but not saved would download
+            # somewhere the app (and Ollama) never look.
+            target_dir = str(Settings.DEFAULT_CACHE_DIR)
             queue = list(queue_items or [])
             total_bytes = selected_size or (hub_client.get_model_detail(model_id).total_size_bytes or 0)
             item_found = False

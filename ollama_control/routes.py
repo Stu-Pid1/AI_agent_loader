@@ -109,6 +109,12 @@ def create_router() -> APIRouter:
         code, out = core.service(b.get("action", ""), b.get("args") or ())
         return JSONResponse({"output": out}, status_code=code)
 
+    @r.post("/api/models_dir")
+    def models_dir(b: dict):
+        """Point Ollama at the app's models folder (<root>/ollama/models)."""
+        code, out = core.set_models_dir(b.get("root"))
+        return JSONResponse({"output": out, "models_dir": core.models_dir_info()}, status_code=code)
+
     @r.post("/api/pull")
     async def pull(request: Request):
         b = await request.json()

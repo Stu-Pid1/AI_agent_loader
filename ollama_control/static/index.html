@@ -60,6 +60,7 @@
   <button class="danger" title="Stop Ollama (frees GPU memory) and close this web app" onclick="shutdownAll()">⏻ Shut down</button>
 </header>
 
+<div id="storageWarn" style="display:none; margin:10px 16px 0; padding:9px 12px; border:1px solid var(--amber); border-radius:8px; background:#221f18; color:var(--amber)"></div>
 <main>
 <div>
   <section>
@@ -142,6 +143,20 @@ function toast(t, ms=4000){ const e=$("toast"); e.textContent=t; e.style.display
 async function post(url, body){ const r = await fetch(url,{method:"POST",headers:H,body:JSON.stringify(body||{})}); return r; }
 const gb = n => (n/1e9).toFixed(1)+" GB";
 
+// Ollama's models folder must be <app models folder>/ollama/models (config/model_root.py).
+function renderStorage(){
+  const m = S.models_dir, box = $("storageWarn");
+  if (!m || m.match) { box.style.display = "none"; return; }
+  box.style.display = "";
+  box.replaceChildren(
+    document.createTextNode(`⚠ Ollama keeps its models in ${m.actual}, but the app's models folder is ${m.root}, so Ollama should use ${m.expected}. `),
+    Object.assign(document.createElement("button"), {textContent: "Point Ollama there (restarts Ollama)", onclick: async () => {
+      toast("Changing Ollama's models folder…", 8000);
+      const r = await post("api/models_dir", {}); const j = await r.json();
+      toast(j.output || j.detail || r.status, 15000); refresh();
+    }}));
+}
+
 async function refresh(){
   try { S = await (await fetch("api/status")).json(); } catch { $("svc").textContent="GUI server down"; $("svc").className="pill bad"; return; }
   const p = $("svc");
@@ -156,6 +171,7 @@ async function refresh(){
   $("helperNote").innerHTML = S.helper ? "One-click switching is set up." :
     "Switching asks for your password each time. Run <code>sudo bash ollama_control/scripts/setup-once.sh</code> once to make it one-click.";
   $("reloadBtn").style.display = S.standalone ? "" : "none";
+  renderStorage();
   renderGpus();
   if (S.reachable) loadModels(); else { $("models").innerHTML = "<tr><td class='dim'>Ollama not reachable</td></tr>"; }
 }

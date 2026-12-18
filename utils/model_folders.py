@@ -57,8 +57,10 @@ def suggested_folders(current: str) -> List[Tuple[str, str]]:
         exists = "" if p.exists() else ", will be created"
         out.append((f"{p}   ({why}, {_free(p)}{exists})", str(p)))
 
+    from config.model_root import DEFAULT_ROOT
     if current and not looks_like_windows_path(current):
-        add(current, "current")
+        add(current, "current" + (", standard" if Path(current) == Path(DEFAULT_ROOT) else ""))
+    add(DEFAULT_ROOT, "standard: all models + Ollama")
     if sys.platform != "win32":
         user = os.environ.get("USER", "")
         for root in (f"/run/media/{user}", f"/media/{user}", "/mnt"):
