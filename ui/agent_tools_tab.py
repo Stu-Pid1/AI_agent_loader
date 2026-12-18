@@ -12,6 +12,9 @@ from core.scope_manager import ScopeManager
 from ui.components import (
     build_compatible_dropdown_choices,
     is_model_compatible,
+    CONTEXT_LABEL,
+    CONTEXT_MAX,
+    show_runtime_notices,
     slider_with_manual_override,
     update_model_status,
 )
@@ -90,7 +93,7 @@ def create_agent_tools_tab(
 
         with gr.Row():
             n_ctx = slider_with_manual_override(
-                "Context Window (n_ctx) — GGUF models only", minimum=512, maximum=32768, value=4096, step=512
+                CONTEXT_LABEL, minimum=2048, maximum=CONTEXT_MAX, value=8192, step=2048
             )
 
         with gr.Accordion("Scope (targets the agent may act on)", open=True):
@@ -245,6 +248,7 @@ def create_agent_tools_tab(
                 max_new_tokens=int(mt), temperature=float(temp), top_p=float(tp),
                 top_k=int(tk), repetition_penalty=float(rp),
             )
+            show_runtime_notices(model_manager)
 
             if step.kind == "error":
                 chat_display = chat_display + [{"role": "assistant", "content": f"⚠️ {step.raw_text}"}]

@@ -9,6 +9,9 @@ from core.model_manager import ModelManager
 from ui.components import (
     build_compatible_dropdown_choices,
     is_model_compatible,
+    CONTEXT_LABEL,
+    CONTEXT_MAX,
+    show_runtime_notices,
     slider_with_manual_override,
     update_model_status,
 )
@@ -61,7 +64,7 @@ def create_chat_tab(
 
         with gr.Row():
             n_ctx = slider_with_manual_override(
-                "Context Window (n_ctx) — GGUF models only", minimum=512, maximum=32768, value=4096, step=512
+                CONTEXT_LABEL, minimum=2048, maximum=CONTEXT_MAX, value=8192, step=2048
             )
 
         with gr.Row():
@@ -149,6 +152,7 @@ def create_chat_tab(
                 top_k=int(tk),
                 repetition_penalty=float(rep_pen),
             )
+            show_runtime_notices(model_manager)
             if result.success:
                 return result.output, None
             return None, result.error

@@ -79,6 +79,14 @@ class Handler(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p == "/voice.js":
             return self.send(200, core.page("voice.js"), "text/javascript; charset=utf-8")
+        if p == "/ctx.js":
+            return self.send(200, core.page("ctx.js"), "text/javascript; charset=utf-8")
+        if p == "/api/ctxinfo":
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                return self.send(200, core.ctx_info(q.get("model", [""])[0], q.get("gpu", ["auto"])[0]))
+            except core.Upstream as e:
+                return self.send(e.code, {"error": e.msg})
         if p in ("/", "/agent"):
             return self.send(200, core.page("index.html" if p == "/" else "agent.html"), "text/html; charset=utf-8")
         if p == "/api/status":

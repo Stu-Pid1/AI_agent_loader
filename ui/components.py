@@ -71,6 +71,20 @@ def slider_with_manual_override(
     return number
 
 
+def show_runtime_notices(model_manager) -> None:
+    """Pop-ups for what the model runner reported during the last inference: context
+    window grown (info) and GPU memory getting full (warning, stays until closed)."""
+    for level, text in model_manager.pop_notices():
+        if level == "warning":
+            gr.Warning(text, duration=None, title="Context / GPU memory")
+        else:
+            gr.Info(text, duration=8, title="Context")
+
+
+CONTEXT_LABEL = "Starting context window (n_ctx) — GGUF only; grows automatically as the chat gets longer"
+CONTEXT_MAX = 262144
+
+
 def create_vram_display() -> gr.Markdown:
     gpu_info = DeviceManager.get_gpu_info()
     if gpu_info.available:

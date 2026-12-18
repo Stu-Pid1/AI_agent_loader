@@ -90,6 +90,11 @@ class ModelManager:
                 raise ModelNotLoadedError("No model loaded.")
             return self._active_runner.run(inputs, **kwargs)
 
+    def pop_notices(self):
+        """[(level, text)] the active runner collected (context grown, GPU memory warnings)."""
+        runner = self._active_runner
+        return runner.pop_notices() if runner is not None and hasattr(runner, "pop_notices") else []
+
     def get_active_status(self) -> Dict[str, Any]:
         gpu_info = DeviceManager.get_gpu_info()
         return {

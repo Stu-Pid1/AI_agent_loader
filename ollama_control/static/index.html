@@ -35,6 +35,8 @@
   .msg { padding:9px 12px; border-radius:8px; white-space:pre-wrap; max-width:92%; }
   .user { background:#26324a; align-self:flex-end; } .assistant { background:#232830; border:1px solid var(--line); }
   #prompt { width:100%; min-height:70px; resize:vertical; }
+  .msg.ctxwarn { font-size:12.5px; color:var(--dim); border:1px solid var(--line); }
+  .msg.ctxwarn.warn { border-color:var(--amber); color:var(--amber); } .msg.ctxwarn.danger, .msg.ctxwarn.over { border-color:var(--red); color:#f0a0a0; }
   pre#logs { max-height:260px; overflow:auto; font-size:11.5px; white-space:pre-wrap; margin:0; }
   #toast { position:fixed; bottom:16px; right:16px; background:#2a3040; border:1px solid var(--line); padding:10px 14px; border-radius:8px; display:none; max-width:420px; white-space:pre-wrap; }
 </style>
@@ -113,6 +115,7 @@
       <select id="chatGpu" title="Which GPU to load the model on"></select>
       <button onclick="newChat()">New chat</button>
       <span class="dim" id="chatStats"></span>
+      <span id="chatCtx"></span>
     </div>
     <div id="chat"></div>
     <div style="margin-top:10px">
@@ -129,6 +132,7 @@
 <div id="toast"></div>
 
 <script src="voice.js"></script>
+<script src="ctx.js"></script>
 <script>
 const H = {"Content-Type":"application/json","X-Ollama-GUI":"1"};
 const $ = id => document.getElementById(id);
@@ -255,7 +259,11 @@ async function pull(){
 }
 
 function addMsg(role, text){ const d=document.createElement("div"); d.className="msg "+role; d.textContent=text; $("chat").appendChild(d); $("chat").scrollTop=1e9; return d; }
-function newChat(){ msgs=[]; $("chat").innerHTML=""; $("chatStats").textContent=""; }
+// Context window grows with the conversation (see ctx.js); warnings appear in the chat.
+const C = Ctx.create({ onWarn: (text, level) => { const d = addMsg("ctxwarn "+level, text); } });
+let ctxSt = {};
+$("chatCtx").append(C.meter);
+function newChat(){ msgs=[]; $("chat").innerHTML=""; $("chatStats").textContent=""; ctxSt = {}; C.reset(); }
 
 async function send(){
   const text = $("prompt").value.trim(), model = $("chatModel").value;
@@ -263,10 +271,12 @@ async function send(){
   stoppedByUser = false;
   localStorage.chatModel = model;
   $("prompt").value=""; msgs.push({role:"user",content:text}); addMsg("user",text);
-  const box = addMsg("assistant","…"); let out="", thinking="";
+  const box = addMsg("assistant","…"); let out="", thinking="", plan=null;
   abort = new AbortController(); $("sendBtn").disabled=true; $("stopBtn").disabled=false;
   try {
-    const r = await fetch("api/chat",{method:"POST",headers:H,body:JSON.stringify({model,messages:msgs,options:{...gpuOpt($("chatGpu").value), num_predict:DEFAULT_MAX_TOKENS}}),signal:abort.signal});
+    if (ctxSt.model !== model) ctxSt = {model};   // different model: start from its default context
+    plan = await C.plan({model, gpu:$("chatGpu").value, messages:msgs, reply:DEFAULT_MAX_TOKENS, state:ctxSt});
+    const r = await fetch("api/chat",{method:"POST",headers:H,body:JSON.stringify({model,messages:msgs,options:{...gpuOpt($("chatGpu").value), num_predict:DEFAULT_MAX_TOKENS, num_ctx:plan.num_ctx}}),signal:abort.signal});
     if(!r.ok){ const j = await r.json(); box.textContent = "Error: "+explainError(j.error||j.detail); msgs.pop(); return; }
     await readNdjson(r, o => {
       if (o.error) { box.textContent = "Error: "+explainError(o.error); return; }
@@ -276,7 +286,7 @@ async function send(){
       if (o.done && o.eval_count) $("chatStats").textContent = `${o.eval_count} tokens · ${(o.eval_count/(o.eval_duration/1e9)).toFixed(1)} tok/s`;
     });
   } catch(e) { if (e.name!=="AbortError") box.textContent = "Error: "+explainError(e); }
-  finally { if (!out && thinking) box.textContent = "💭 (only thinking, no answer — stopped?)"; if(out) msgs.push({role:"assistant",content:out}); abort=null; $("sendBtn").disabled=false; $("stopBtn").disabled=true; loadModels(); }
+  finally { if (!out && thinking) box.textContent = "💭 (only thinking, no answer — stopped?)"; if(out) msgs.push({role:"assistant",content:out}); abort=null; C.after(model, plan, ctxSt); $("sendBtn").disabled=false; $("stopBtn").disabled=true; loadModels(); }
   if (out && !stoppedByUser) V.afterReply(); else V.speaker.flush();
 }
 function stopGen(){ stoppedByUser = true; abort?.abort(); V.speaker.stop(); V.cancel(); }

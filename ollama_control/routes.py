@@ -80,6 +80,17 @@ def create_router() -> APIRouter:
     def ps():
         return _proxy("/api/ps")
 
+    @r.get("/api/ctxinfo")
+    def ctxinfo(model: str, gpu: str = "auto"):
+        try:
+            return core.ctx_info(model, gpu)
+        except core.Upstream as e:
+            raise HTTPException(e.code, e.msg)
+
+    @r.get("/ctx.js")
+    def ctx_js():
+        return Response(core.page("ctx.js"), media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
     @r.get("/api/logs")
     def logs():
         return {"text": core.logs()}

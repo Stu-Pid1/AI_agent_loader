@@ -37,12 +37,49 @@ def _ensure_cuda_dll_path() -> None:
             path_entries.insert(0, candidate)
 
 
+CTX_STEP = 4096
+
+
+def _gpu_memory() -> "tuple[int, int]":
+    """(total, free) bytes across all NVIDIA GPUs — llama.cpp spreads layers over all of
+    them. Counts memory used by every process, unlike torch's own allocator stats."""
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total,memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+        rows = [[int(x) for x in line.split(",")] for line in out.splitlines() if line.strip()]
+        mib = 1024 * 1024
+        return sum(r[0] for r in rows) * mib, sum(r[1] for r in rows) * mib
+    except Exception:
+        try:
+            import torch
+            pairs = [torch.cuda.mem_get_info(i) for i in range(torch.cuda.device_count())]
+            return sum(t for _, t in pairs), sum(f for f, _ in pairs)
+        except Exception:
+            return 0, 0
+
+
+def _gb(b: float) -> str:
+    return f"{b / 2**30:.1f} GB"
+
+
 class GGUFTextGenerationRunner(BaseRunner):
+    """The context window starts at the n_ctx chosen when loading and grows automatically:
+    when a conversation no longer fits, the model is reloaded with a bigger one (up to the
+    model's trained maximum). Notices about that, and warnings when the context gets big
+    for the GPUs' memory, are collected for the UI via pop_notices()."""
 
     def __init__(self, device: str = "cuda"):
         super().__init__(device)
         self._llm = None
         self._n_ctx = None
+        self._model_path = None
+        self._n_gpu_layers = 0
+        self._flash_attn = False
+        self._auto_ctx = True
+        self._notices: List["tuple[str, str]"] = []
 
     @staticmethod
     def get_info() -> RunnerInfo:
@@ -113,19 +150,20 @@ class GGUFTextGenerationRunner(BaseRunner):
 
             logger.info(f"Loading local GGUF file: {model_path}")
 
-            n_gpu_layers = -1 if self._device == "cuda" else 0
+            self._model_path = model_path
+            self._n_gpu_layers = -1 if self._device == "cuda" else 0
+            # Flash attention keeps the per-context compute buffers small, which is what
+            # makes long contexts fit on the GPU. Falls back if the model/GPU can't use it.
+            self._flash_attn = self._device == "cuda"
+            self._auto_ctx = bool(kwargs.get("auto_ctx", True))
             n_ctx = int(kwargs.get("n_ctx") or 4096)
 
-            self._llm = Llama(
-                model_path=model_path,
-                n_gpu_layers=n_gpu_layers,
-                n_ctx=n_ctx,
-                verbose=False,
-            )
+            self._create_llm(n_ctx)
             self._model_id = model_id
-            self._n_ctx = n_ctx
             self._status = RunnerStatus.READY
-            logger.info(f"Loaded GGUF model: {model_id} ({gguf_file}), n_ctx={n_ctx}")
+            logger.info(f"Loaded GGUF model: {model_id} ({gguf_file}), n_ctx={n_ctx}, "
+                        f"max {self._max_ctx()}, flash_attn={self._flash_attn}")
+            self._check_vram(n_ctx)
 
         except Exception as e:
             self._status = RunnerStatus.ERROR
@@ -133,6 +171,139 @@ class GGUFTextGenerationRunner(BaseRunner):
             if "CUDA" in str(e) or "memory" in str(e).lower():
                 raise VRAMError(f"Insufficient VRAM to load {model_id}: {e}")
             raise ModelLoadError(f"Failed to load GGUF model {model_id}: {e}")
+
+    def _create_llm(self, n_ctx: int) -> None:
+        from llama_cpp import Llama
+
+        def make(flash):
+            return Llama(model_path=self._model_path, n_gpu_layers=self._n_gpu_layers,
+                         n_ctx=n_ctx, flash_attn=flash, verbose=False)
+        try:
+            self._llm = make(self._flash_attn)
+        except Exception:
+            if not self._flash_attn:
+                raise
+            logger.info("Loading with flash attention failed; retrying without it")
+            self._flash_attn = False
+            self._llm = make(False)
+        self._n_ctx = n_ctx
+
+    def _free_llm(self) -> None:
+        if self._llm is not None:
+            try:
+                self._llm.close()
+            except Exception:
+                pass
+            self._llm = None
+        import gc
+        gc.collect()
+
+    def _meta(self, key: str, default=None):
+        md = getattr(self._llm, "metadata", None) or {}
+        arch = md.get("general.architecture", "")
+        return md.get(f"{arch}.{key}", default)
+
+    def _max_ctx(self) -> int:
+        """The context length the model was trained for (0 if unknown)."""
+        try:
+            return int(self._llm.n_ctx_train()) if hasattr(self._llm, "n_ctx_train") else int(self._meta("context_length", 0))
+        except Exception:
+            try:
+                return int(self._meta("context_length", 0))
+            except Exception:
+                return 0
+
+    def kv_bytes_per_token(self) -> int:
+        """KV-cache bytes one token of context costs (f16 cache), from GGUF metadata."""
+        try:
+            layers = int(self._meta("block_count", 0))
+            heads = int(self._meta("attention.head_count", 1)) or 1
+            kv_heads = int(self._meta("attention.head_count_kv", heads))
+            emb = int(self._meta("embedding_length", 0))
+            klen = int(self._meta("attention.key_length", emb // heads))
+            vlen = int(self._meta("attention.value_length", klen))
+            interval = int(self._meta("full_attention_interval", 1)) or 1   # hybrid models
+            return (layers // interval) * kv_heads * (klen + vlen) * 2
+        except Exception:
+            return 0
+
+    def pop_notices(self) -> List["tuple[str, str]"]:
+        """[(level, text)] since the last call; level is "info" or "warning"."""
+        out, self._notices = self._notices, []
+        return out
+
+    def _notice(self, level: str, text: str) -> None:
+        (logger.warning if level == "warning" else logger.info)(text)
+        self._notices.append((level, text))
+
+    def _check_vram(self, n_ctx: int) -> None:
+        """Warn when the loaded context leaves the GPUs nearly full (after loading)."""
+        if self._n_gpu_layers == 0:
+            return
+        total, free = _gpu_memory()
+        if not total:
+            return
+        kv = self.kv_bytes_per_token() * n_ctx
+        if free < 0.08 * total or free < 1.5 * 2**30:
+            self._notice("warning",
+                f"⚠ GPU memory is nearly full: {_gb(total - free)} of {_gb(total)} used with a "
+                f"{n_ctx:,}-token context (≈ {_gb(kv)} of that is the context). Growing it much more "
+                f"will fail to load or run out of memory — start a new conversation to free it.")
+
+    def _grow_context(self, need: int) -> None:
+        """Reload the model with a context big enough for `need` tokens."""
+        old = self._n_ctx or 4096
+        max_ctx = self._max_ctx()
+        per_tok = self.kv_bytes_per_token()
+        round_up = lambda t: -(-t // CTX_STEP) * CTX_STEP
+        want = round_up(max(need, int(old * 1.5)))     # grow in big steps: fewer reloads
+
+        total, free = _gpu_memory() if self._n_gpu_layers else (0, 0)
+        if total and per_tok:
+            # the old KV cache is freed by the reload; ~5% headroom for compute buffers
+            room = free + per_tok * old - 0.05 * total
+            if per_tok * want > room and per_tok * round_up(need) <= room:
+                want = round_up(need)
+        if max_ctx:
+            if need > max_ctx:
+                self._notice("warning",
+                    f"⛔ This conversation (≈ {need:,} tokens incl. the reply) is longer than the model's "
+                    f"maximum context of {max_ctx:,} tokens. Start a new conversation (paste in a summary), "
+                    f"or shorten the history/system prompt — the reply will be cut short.")
+            want = min(want, max_ctx)
+        if want <= old:
+            return
+
+        if total and per_tok:
+            after = (total - free) + per_tok * (want - old)
+            if after > total:
+                self._notice("warning",
+                    f"⛔ A {want:,}-token context needs ≈ {_gb(per_tok * want)} for the context alone and "
+                    f"probably won't fit in GPU memory ({_gb(free + per_tok * old)} available). Trying anyway; "
+                    f"if it fails the old {old:,}-token context is kept.")
+            elif after > 0.9 * total:
+                self._notice("warning",
+                    f"⚠ Context is getting big for your GPUs: ≈ {_gb(after)} of {_gb(total)} will be in use "
+                    f"with a {want:,}-token context ({_gb(per_tok * want)} of that is the context). "
+                    f"A bit more and it won't fit.")
+
+        logger.info(f"Growing context {old} -> {want} tokens (need {need})")
+        t0 = time.time()
+        self._free_llm()
+        try:
+            self._create_llm(want)
+        except Exception as e:
+            logger.warning(f"Reloading with n_ctx={want} failed: {e}; going back to {old}")
+            self._free_llm()
+            self._create_llm(old)
+            self._notice("warning",
+                f"⛔ Couldn't grow the context to {want:,} tokens (not enough memory: {e}). Kept "
+                f"{old:,} tokens — start a new conversation or load a smaller model/quantization.")
+            return
+        self._notice("info",
+            f"Context window grown {old:,} → {want:,} tokens (model max {max_ctx:,}); reloaded in "
+            f"{time.time() - t0:.0f}s.")
+        self._check_vram(want)
 
     def run(self, inputs: Any, **kwargs) -> RunResult:
         if not self.is_loaded() or self._llm is None:
@@ -150,6 +321,10 @@ class GGUFTextGenerationRunner(BaseRunner):
                 "\n".join(str(m.get("content", "")) for m in inputs) if is_chat else str(inputs)
             )
             requested_tokens = int(params["max_new_tokens"])
+            if self._auto_ctx:
+                need = self._count_tokens(prompt_text) + (8 * len(inputs) if is_chat else 0) + requested_tokens + 64
+                if need > (self._n_ctx or 4096):
+                    self._grow_context(need)
             max_tokens, clamped = self._fit_to_context(prompt_text, requested_tokens)
 
             # Chat format
@@ -187,8 +362,9 @@ class GGUFTextGenerationRunner(BaseRunner):
             if clamped:
                 metadata["clamped_note"] = (
                     f"Requested {requested_tokens} tokens, but only {max_tokens} fit in the "
-                    f"{self._n_ctx}-token context window alongside the current prompt — "
-                    f"increase Context Window (n_ctx) when loading the model for more room."
+                    f"{self._n_ctx}-token context window alongside the current prompt"
+                    + (" (the model's maximum)." if self._auto_ctx else
+                       " — increase Context Window (n_ctx) when loading the model for more room.")
                 )
 
             self._status = RunnerStatus.READY
@@ -218,20 +394,21 @@ class GGUFTextGenerationRunner(BaseRunner):
         generating as much as will fit.
         """
         available = self._n_ctx or 4096
-        try:
-            prompt_tokens = len(self._llm.tokenize(prompt_text.encode("utf-8")))
-        except Exception:
-            prompt_tokens = 0
+        prompt_tokens = self._count_tokens(prompt_text)
 
         safety_margin = 64
         max_allowed = max(16, available - prompt_tokens - safety_margin)
         max_tokens = min(requested_tokens, max_allowed)
         return max_tokens, max_tokens < requested_tokens
 
+    def _count_tokens(self, text: str) -> int:
+        try:
+            return len(self._llm.tokenize(text.encode("utf-8")))
+        except Exception:
+            return 0
+
     def unload(self) -> None:
-        if self._llm is not None:
-            del self._llm
-            self._llm = None
+        self._free_llm()
         self._n_ctx = None
         super().unload()
 

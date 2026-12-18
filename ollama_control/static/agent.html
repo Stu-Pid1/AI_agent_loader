@@ -53,6 +53,8 @@
   .checks { display:flex; gap:14px; flex-wrap:wrap; } .checks label { color:var(--text); font-size:13px; display:flex; gap:5px; align-items:center; }
   .checks input { width:auto; }
   a { color:var(--accent); }
+  .ctxwarn { max-width:900px; font-size:12.5px; padding:7px 11px; border-radius:8px; border:1px solid var(--line); color:var(--dim); white-space:pre-wrap; }
+  .ctxwarn.warn { border-color:var(--amber); color:var(--amber); background:#221f18; } .ctxwarn.danger, .ctxwarn.over { border-color:var(--red); color:#f0a0a0; background:#201818; }
 </style>
 </head>
 <body>
@@ -76,6 +78,7 @@
       <button id="stopBtn" onclick="stopAll()" disabled>Stop</button>
       <select id="gpuSel" style="width:auto" title="Which GPU to load the model on (this chat). Changing it reloads the model."></select>
       <span class="dim" id="stats"></span>
+      <span id="ctxMeter"></span>
       <span style="flex:1"></span>
       <button onclick="showRaw()" title="Show exactly what is sent to Ollama">{ } raw</button>
     </div>
@@ -86,6 +89,7 @@
 <div id="modal"><div id="modalBody"></div></div>
 
 <script src="voice.js"></script>
+<script src="ctx.js"></script>
 <script>
 const H = {"Content-Type":"application/json","X-Ollama-GUI":"1"};
 const $ = id => document.getElementById(id);
@@ -126,6 +130,9 @@ let AGENTS = [], TOOLNAMES = [], agent = null, chats = JSON.parse(localStorage.a
 let abort = null, busy = false, pendingReject = null;
 const V = Voice.create({ onText: (t, auto) => { const p = $("prompt"); p.value = (p.value.trim() ? p.value.trim() + " " : "") + t; if (auto) send(); else p.focus(); } });
 $("voiceBox").append(V.controls());
+const C = Ctx.create({ onWarn: (text, level) => { $("log").append(el("div", {className:"ctxwarn "+level, textContent:text})); scrollDown(); } });
+$("ctxMeter").append(C.meter);
+const ctxState = () => (chat.ctx ||= {});   // per chat: current num_ctx + highest warning shown
 let stoppedByUser = false;
 
 // ---------- storage ----------
@@ -159,7 +166,7 @@ function setGpu(v){ $("gpuSel").value = String(v); if ($("gpuSel").selectedIndex
 
 async function editAgent(isNew){
   const models = (await (await fetch("api/models")).json()).models?.map(m=>m.name) || [];
-  const a = isNew ? {id:"", name:"New agent", description:"", model:models[0]||"", system:"You are a helpful assistant.", tools:[], think:false, command_timeout:120, options:{temperature:0.5, num_ctx:8192}}
+  const a = isNew ? {id:"", name:"New agent", description:"", model:models[0]||"", system:"You are a helpful assistant.", tools:[], think:false, command_timeout:120, auto_ctx:true, options:{temperature:0.5, num_ctx:8192}}
                   : JSON.parse(JSON.stringify(agent));
   const f = {};
   const field = (label, node) => [el("label",{textContent:label}), node];
@@ -168,6 +175,7 @@ async function editAgent(isNew){
   f.system = el("textarea",{value:a.system||"", rows:8, className:"code"});
   const tools = el("div",{className:"checks"}, ...TOOLNAMES.map(t => el("label",{}, el("input",{type:"checkbox", value:t, checked:(a.tools||[]).includes(t)}), t)));
   f.think = el("input",{type:"checkbox", checked:!!a.think});
+  f.autoCtx = el("input",{type:"checkbox", checked:a.auto_ctx !== false});
   f.temperature = el("input",{type:"number", step:"0.05", value:a.options?.temperature ?? 0.5});
   f.num_ctx = el("input",{type:"number", step:"1024", value:a.options?.num_ctx ?? 8192});
   f.timeout = el("input",{type:"number", value:a.command_timeout ?? 120});
@@ -178,14 +186,15 @@ async function editAgent(isNew){
     el("h1",{textContent: isNew ? "New agent" : "Edit agent"}),
     ...field("File id (agents/<id>.json; change it to save a copy)", f.id), ...field("Name", f.name), ...field("Description", f.description),
     ...field("Model", f.model), ...field("System prompt", f.system), ...field("Tools (every call still needs your approval)", tools),
-    el("div",{className:"checks"}, el("label",{}, f.think, "Thinking (models that support it)")),
+    el("div",{className:"checks"}, el("label",{}, f.think, "Thinking (models that support it)"),
+      el("label",{title:"Each chat starts at the starting context and grows as the conversation gets longer, up to the model's maximum. You get a warning when it gets big for your GPUs' memory."}, f.autoCtx, "Grow context automatically (up to the model's max)")),
     ...field("Default GPU (each chat can override next to Send)", f.gpu),
-    el("div",{className:"row"}, el("div",{style:"flex:1"}, ...field("Temperature", f.temperature)), el("div",{style:"flex:1"}, ...field("Context (num_ctx)", f.num_ctx)), el("div",{style:"flex:1"}, ...field("Command timeout (s)", f.timeout)), el("div",{style:"flex:1"}, ...field("Max reply tokens", f.maxTokens))),
+    el("div",{className:"row"}, el("div",{style:"flex:1"}, ...field("Temperature", f.temperature)), el("div",{style:"flex:1"}, ...field("Starting context (num_ctx)", f.num_ctx)), el("div",{style:"flex:1"}, ...field("Command timeout (s)", f.timeout)), el("div",{style:"flex:1"}, ...field("Max reply tokens", f.maxTokens))),
     el("div",{className:"row", style:"margin-top:10px; justify-content:flex-end"},
       el("button",{textContent:"Cancel", onclick:()=>$("modal").style.display="none"}),
       el("button",{className:"primary", textContent:"Save", onclick: async ()=>{
         const out = { id:f.id.value || f.name.value, name:f.name.value, description:f.description.value, model:f.model.value, system:f.system.value,
-          tools:[...tools.querySelectorAll("input:checked")].map(i=>i.value), think:f.think.checked, command_timeout:+f.timeout.value,
+          tools:[...tools.querySelectorAll("input:checked")].map(i=>i.value), think:f.think.checked, auto_ctx:f.autoCtx.checked, command_timeout:+f.timeout.value,
           gpu: f.gpu.value==="auto" ? "auto" : +f.gpu.value,
           options:{temperature:+f.temperature.value, num_ctx:+f.num_ctx.value, num_predict:+f.maxTokens.value || DEFAULT_MAX_TOKENS} };
         const j = await (await post("api/agents/save", out)).json();
@@ -195,12 +204,12 @@ async function editAgent(isNew){
 }
 
 // ---------- chat rendering ----------
-function newChat(){ chat = {id:Date.now(), title:"", agentId:agent?.id, messages:[]}; setGpu(agent?.gpu ?? "auto"); $("log").replaceChildren(); $("stats").textContent=""; renderChatList(); $("prompt").focus(); }
+function newChat(){ chat = {id:Date.now(), title:"", agentId:agent?.id, messages:[]}; setGpu(agent?.gpu ?? "auto"); $("log").replaceChildren(); $("stats").textContent=""; C.reset(); renderChatList(); $("prompt").focus(); }
 function openChat(c){
   if (busy) return;
   chat = c; if (c.agentId && AGENTS.some(a=>a.id===c.agentId)) pickAgent(c.agentId, true);
   setGpu(c.gpu ?? agent.gpu ?? "auto");
-  $("log").replaceChildren(); renderChatList();
+  $("log").replaceChildren(); C.reset(); renderChatList();
   const results = {};  // tool call results keyed by "msgIndex:callIndex"
   c.messages.forEach((m,i)=>{ if (m.role==="tool" && m._key) results[m._key]=m; });
   c.messages.forEach((m,i)=>{
@@ -344,9 +353,10 @@ function apiMessages(){
   for (const m of chat.messages) { const c = {}; for (const k in m) if (!k.startsWith("_") && k!=="thinking") c[k]=m[k]; msgs.push(c); }
   return msgs;
 }
-function request(){
+function request(numCtx){
   const g = $("gpuSel").value, options = {...(agent.options||{})};
   if (g !== "auto") options.main_gpu = +g;
+  if (numCtx) options.num_ctx = numCtx;
   if (!options.num_predict) options.num_predict = DEFAULT_MAX_TOKENS;
   const tools = (agent.tool_schema||[]).filter(t => toolAllowed(t.function.name));
   return {model:agent.model, messages:apiMessages(), tools: tools.length ? tools : undefined, options, think: agent.think || undefined};
@@ -355,15 +365,19 @@ function request(){
 async function agentLoop(){
   for (let step=0; step<MAX_STEPS; step++) {
     const view = addAssistant(); view.set("…");
-    let content="", thinking="", calls=[];
+    let content="", thinking="", calls=[], req=null, plan=null;
     abort = new AbortController();
     try {
-      const r = await post("api/chat", request(), abort.signal);
+      const base = request(), auto = agent.auto_ctx !== false;
+      plan = await C.plan({model:agent.model, gpu:$("gpuSel").value, messages:base.messages, tools:base.tools,
+                                 base:agent.options?.num_ctx, reply:base.options.num_predict, auto, state:ctxState()});
+      req = request(plan.num_ctx); save();
+      const r = await post("api/chat", req, abort.signal);
       if (!r.ok) { const j = await r.json(); view.set("⚠ "+explainError(j.error||j.detail||r.status)); return; }
       const rd = r.body.getReader(), dec = new TextDecoder(); let buf="";
       const handle = o => {
         if (o.error) { content += "\n⚠ "+explainError(o.error); }
-        if (o.done && o.done_reason === "length") content += `\n\n[stopped: reached the maximum reply length (${request().options.num_predict} tokens). Raise "Max reply tokens" in Edit agent if you need longer answers.]`;
+        if (o.done && o.done_reason === "length") content += `\n\n[stopped: reached the maximum reply length (${req.options.num_predict} tokens). Raise "Max reply tokens" in Edit agent if you need longer answers.]`;
         if (o.message?.thinking) thinking += o.message.thinking;
         if (o.message?.content) { content += o.message.content; V.speaker.feed(o.message.content); }
         if (o.message?.tool_calls) calls.push(...o.message.tool_calls);
@@ -377,6 +391,7 @@ async function agentLoop(){
       if (e.name==="AbortError") { content += (content?"\n":"")+"[stopped]"; view.set(content, thinking); }
       else { view.set("⚠ "+e); return; }
     } finally { abort = null; }
+    C.after(agent.model, plan, ctxState());
     V.speaker.flush();
     if (!content && !thinking) view.node.remove(); else view.set(content, thinking);
     const m = {role:"assistant", content}; if (thinking) m.thinking = thinking; if (calls.length) m.tool_calls = calls;
@@ -406,7 +421,7 @@ function stopAll(){ stoppedByUser = true; abort?.abort(); pendingReject?.(); V.s
 function showRaw(){
   const body = $("modalBody");
   body.replaceChildren(el("h1",{textContent:"Next request to Ollama"}), el("div",{className:"dim", textContent:"This is exactly what the page sends to /api/chat (plus your next message)."}),
-    el("pre",{className:"out", style:"max-height:70vh", textContent: agent ? JSON.stringify(request(), null, 2) : "no agent"}),
+    el("pre",{className:"out", style:"max-height:70vh", textContent: agent ? JSON.stringify(request(chat?.ctx?.ctx), null, 2) : "no agent"}),
     el("div",{className:"row", style:"justify-content:flex-end"}, el("button",{textContent:"Close", onclick:()=>$("modal").style.display="none"})));
   $("modal").style.display="flex";
 }

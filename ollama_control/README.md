@@ -76,11 +76,26 @@ Undo: `sudo rm /usr/local/sbin/ollama-mode /etc/sudoers.d/ollama-mode`
 ## Files
 | file | what | after editing |
 |---|---|---|
-| static/index.html, static/agent.html, static/voice.js | the two pages, shared voice code | refresh browser |
+| static/index.html, static/agent.html, static/voice.js, static/ctx.js | the two pages, shared voice code, auto-growing context | refresh browser |
 | agents/*.json | agent profiles: model, system prompt, tools, thinking, gpu, options | refresh (or Edit agent in the UI) |
 | agent_tools.py | tools agents can request (add new ones here) | restart app / ↻ GUI (standalone) |
 | core.py, routes.py, standalone.py, voice.py | shared logic, FastAPI router (/ollama), stdlib server, Whisper/Piper | restart app / ↻ GUI |
 | scripts/ollama-mode | root helper: sandbox/local, start/stop, enable/disable, gpu | re-run setup-once.sh |
+
+## Context window (grows automatically)
+Both chats size `num_ctx` for you. A chat starts at the agent's "Starting context" (quick chat: the
+model's own default) and, before each message, grows when the conversation needs more: in big steps
+(≥1.5×, multiples of 8k, so Ollama doesn't reload the model every message), never shrinking within a
+chat, up to the model's trained maximum (e.g. 256k for qwen27b). Untick "Grow context automatically"
+in Edit agent to keep a fixed size.
+
+The meter next to Send shows conversation tokens / num_ctx (max) and estimated GPU memory: model
+weights + KV cache (bytes per token from the model's metadata, `api/ctxinfo`) against what is free for
+Ollama. Warnings appear in the chat at ~85% (amber) and when it won't fit (red: Ollama will put part of
+the model in system RAM, much slower). After each reply `api/ps` shows what Ollama really allocated,
+which corrects the estimate and catches a real spill. Past the model's maximum Ollama drops the oldest
+messages; you get a warning to start a new chat. To fit roughly twice the context, set
+`OLLAMA_KV_CACHE_TYPE=q8_0` and `OLLAMA_FLASH_ATTENTION=1` on the Ollama service (the estimate reads it).
 
 ## GPU placement
 - Per chat / per agent (no restart): GPU auto / one specific card. Uses Ollama's `main_gpu`

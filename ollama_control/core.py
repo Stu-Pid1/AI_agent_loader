@@ -153,6 +153,83 @@ def shutdown_ollama(stop_ollama=True):
     return service("stop")
 
 
+# ---------- context window sizing ----------
+_KV_BYTES = {"f16": 2.0, "q8_0": 1.0625, "q4_0": 0.5625}   # bytes per cached K/V element
+_info_cache = {}
+
+
+def _service_env():
+    """Environment variables of ollama.service (KV cache type, parallel slots...)."""
+    code, out = run(["systemctl", "show", "ollama", "-p", "Environment", "--value"], timeout=5)
+    env = {}
+    for part in (out.split() if code == 0 else []):
+        k, _, v = part.strip('"').partition("=")
+        env[k] = v
+    return env
+
+
+def _kv_bytes_per_token(mi, env):
+    """Bytes of KV cache one token of context costs, from the model's GGUF metadata.
+    Handles grouped-query attention, per-layer head counts and hybrid models where only
+    every Nth layer is attention (the rest keep a fixed-size state)."""
+    arch = mi.get("general.architecture", "")
+    g = lambda k, d=None: mi.get(f"{arch}.{k}", d)
+    layers = int(g("block_count") or 0)
+    heads = g("attention.head_count") or 1
+    heads = max(heads) if isinstance(heads, list) else heads
+    kv = g("attention.head_count_kv", heads)
+    emb = int(g("embedding_length") or 0)
+    klen = int(g("attention.key_length") or (emb // heads if heads else 0))
+    vlen = int(g("attention.value_length") or klen)
+    if isinstance(kv, list):              # per-layer list; 0 = not an attention layer
+        kv_heads_total = sum(int(x) for x in kv)
+    else:
+        interval = int(g("full_attention_interval") or 1)
+        kv_heads_total = int(kv) * (layers // max(1, interval))
+    el = _KV_BYTES.get(env.get("OLLAMA_KV_CACHE_TYPE", "f16"), 2.0)
+    parallel = int(env.get("OLLAMA_NUM_PARALLEL") or 1)
+    return int(kv_heads_total * (klen + vlen) * el * parallel)
+
+
+def ctx_info(model, gpu="auto"):
+    """What the page needs to size num_ctx: the model's max context, KV bytes per token,
+    weights size, and how much GPU memory Ollama can use (GPU memory used by Ollama's own
+    loaded models counts as free, since Ollama reloads/evicts them as needed)."""
+    if model not in _info_cache:
+        show = ollama_json("/api/show", {"model": model}, timeout=15)
+        mi = show.get("model_info", {}) or {}
+        arch = mi.get("general.architecture", "")
+        m = re.search(r"^num_ctx\s+(\d+)", show.get("parameters", "") or "", re.M)
+        size = next((x.get("size", 0) for x in ollama_json("/api/tags").get("models", [])
+                     if x.get("name") == model or x.get("model") == model), 0)
+        env = _service_env()
+        _info_cache[model] = {
+            "model": model,
+            "max_ctx": int(mi.get(f"{arch}.context_length") or 0),
+            "default_ctx": int(m.group(1)) if m else 8192,
+            "kv_per_token": _kv_bytes_per_token(mi, env),
+            "kv_type": env.get("OLLAMA_KV_CACHE_TYPE", "f16"),
+            "weights": size,
+        }
+    info = dict(_info_cache[model])
+
+    gs = gpus()
+    only = gpu_settings()["only"]
+    pick = only if only is not None else (None if str(gpu) == "auto" else int(gpu))
+    use = [x for x in gs if pick is None or x["index"] == pick] or gs
+    try:
+        ollama_vram = sum(x.get("size_vram", 0) for x in ollama_json("/api/ps", timeout=5).get("models", []))
+    except Upstream:
+        ollama_vram = 0
+    MiB = 1024 * 1024
+    total = sum(x["total"] for x in use) * MiB
+    used_by_others = max(0, sum(x["used"] for x in use) * MiB - ollama_vram)
+    overhead = 600 * MiB * len(use)                 # CUDA context etc. per card
+    info.update(vram_total=total, vram_budget=max(0, total - used_by_others - overhead),
+                gpus=[x["name"] for x in use])
+    return info
+
+
 # ---------- agent profiles ----------
 _vision_cache = {}
 

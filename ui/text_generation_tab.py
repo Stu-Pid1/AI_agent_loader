@@ -7,6 +7,9 @@ from core.hub_client import HubClient
 from ui.components import (
     build_compatible_dropdown_choices,
     is_model_compatible,
+    CONTEXT_LABEL,
+    CONTEXT_MAX,
+    show_runtime_notices,
     slider_with_manual_override,
     update_model_status,
 )
@@ -38,7 +41,7 @@ def create_text_generation_tab(
 
         with gr.Row():
             n_ctx = slider_with_manual_override(
-                "Context Window (n_ctx) — GGUF models only", minimum=512, maximum=32768, value=4096, step=512
+                CONTEXT_LABEL, minimum=2048, maximum=CONTEXT_MAX, value=8192, step=2048
             )
 
         # --- Input / Parameters ---
@@ -154,6 +157,7 @@ def create_text_generation_tab(
                 top_k=int(tk),
                 repetition_penalty=rep_pen,
             )
+            show_runtime_notices(model_manager)
 
             if result.success:
                 meta = f"**Duration:** {result.metadata.get('duration_seconds', '?')}s"
